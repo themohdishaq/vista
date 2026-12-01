@@ -50,8 +50,13 @@ const statements = [
     code VARCHAR(30) NOT NULL,
     name VARCHAR(100) NOT NULL,
     temp_range VARCHAR(50) DEFAULT 'Ambient',
+    is_protected BOOLEAN NOT NULL DEFAULT FALSE,
+    zone_type VARCHAR(50) DEFAULT 'Standard',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );`,
+
+  `ALTER TABLE storage_zones ADD COLUMN IF NOT EXISTS is_protected BOOLEAN NOT NULL DEFAULT FALSE;`,
+  `ALTER TABLE storage_zones ADD COLUMN IF NOT EXISTS zone_type VARCHAR(50) DEFAULT 'Standard';`,
 
   `CREATE TABLE IF NOT EXISTS storage_bins (
     id VARCHAR(50) PRIMARY KEY,
@@ -117,6 +122,13 @@ const statements = [
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS batch_number VARCHAR(100) DEFAULT 'LOT-GENERAL';`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS subkit VARCHAR(150) DEFAULT 'General';`,
   `ALTER TABLE items ADD COLUMN IF NOT EXISTS module VARCHAR(150) DEFAULT 'Core';`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS box_code VARCHAR(100);`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS tray VARCHAR(100);`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS dg BOOLEAN NOT NULL DEFAULT FALSE;`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS unit_cost NUMERIC(12,2) NOT NULL DEFAULT 0;`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS required_qty INT NOT NULL DEFAULT 0;`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS is_local_item BOOLEAN NOT NULL DEFAULT FALSE;`,
+  `ALTER TABLE items ADD COLUMN IF NOT EXISTS d365_linked_code VARCHAR(50);`,
 
   `CREATE TABLE IF NOT EXISTS kits (
     id VARCHAR(50) PRIMARY KEY,
@@ -139,7 +151,69 @@ const statements = [
     item_id VARCHAR(50) NOT NULL REFERENCES items(id) ON DELETE RESTRICT,
     quantity INT NOT NULL CHECK (quantity > 0),
     is_optional BOOLEAN NOT NULL DEFAULT FALSE,
+    subkit VARCHAR(150),
+    box_code VARCHAR(100),
+    tray VARCHAR(100),
+    dg BOOLEAN NOT NULL DEFAULT FALSE,
     CONSTRAINT uq_kit_item UNIQUE(kit_id, item_id)
+  );`,
+
+  `ALTER TABLE kit_components ADD COLUMN IF NOT EXISTS subkit VARCHAR(150);`,
+  `ALTER TABLE kit_components ADD COLUMN IF NOT EXISTS box_code VARCHAR(100);`,
+  `ALTER TABLE kit_components ADD COLUMN IF NOT EXISTS tray VARCHAR(100);`,
+  `ALTER TABLE kit_components ADD COLUMN IF NOT EXISTS dg BOOLEAN NOT NULL DEFAULT FALSE;`,
+
+  // 4B. LOCAL ITEM REQUESTS & SHIPMENTS / PALLETS
+  `CREATE TABLE IF NOT EXISTS local_item_requests (
+    id VARCHAR(50) PRIMARY KEY,
+    temp_code VARCHAR(50) UNIQUE NOT NULL,
+    name VARCHAR(200) NOT NULL,
+    unit VARCHAR(50) NOT NULL DEFAULT 'ea',
+    description TEXT,
+    package_code VARCHAR(100),
+    warehouse_id VARCHAR(50) REFERENCES warehouses(id) ON DELETE SET NULL,
+    requested_by_id VARCHAR(50) REFERENCES users(id) ON DELETE SET NULL,
+    approved_by_id VARCHAR(50) REFERENCES users(id) ON DELETE SET NULL,
+    d365_item_id VARCHAR(50) REFERENCES items(id) ON DELETE SET NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'Pending',
+    rejection_reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS shipments (
+    id VARCHAR(50) PRIMARY KEY,
+    reference VARCHAR(100) UNIQUE NOT NULL,
+    appeal VARCHAR(150),
+    mode VARCHAR(50) NOT NULL DEFAULT 'Air',
+    consignee VARCHAR(200),
+    shipper VARCHAR(200),
+    warehouse_id VARCHAR(50) REFERENCES warehouses(id) ON DELETE SET NULL,
+    etd DATE NULL,
+    eta DATE NULL,
+    awb_number VARCHAR(100),
+    total_weight_kg NUMERIC(10,2) DEFAULT 0,
+    total_volume_cbm NUMERIC(10,3) DEFAULT 0,
+    total_value NUMERIC(14,2) DEFAULT 0,
+    status VARCHAR(30) NOT NULL DEFAULT 'Draft',
+    created_by_id VARCHAR(50) REFERENCES users(id) ON DELETE SET NULL,
+    approved_by_id VARCHAR(50) REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );`,
+
+  `CREATE TABLE IF NOT EXISTS shipment_pallets (
+    id VARCHAR(50) PRIMARY KEY,
+    shipment_id VARCHAR(50) NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+    pallet_number VARCHAR(50) NOT NULL,
+    master_pallet_number VARCHAR(50),
+    length_m NUMERIC(6,3) DEFAULT 1.2,
+    width_m NUMERIC(6,3) DEFAULT 1.0,
+    height_m NUMERIC(6,3) DEFAULT 1.0,
+    weight_kg NUMERIC(10,2) DEFAULT 0,
+    volume_cbm NUMERIC(10,3) DEFAULT 0,
+    dg_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   );`,
 
   // 5. STOCK BALANCES & MOVEMENTS
@@ -263,7 +337,24 @@ const statements = [
     details JSONB,
     ip_address VARCHAR(50),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  );`
+  );`,
+
+  // Backfill protected Final Consumption & Written Off zones for existing warehouses
+  `INSERT INTO storage_zones (id, warehouse_id, code, name, temp_range, is_protected, zone_type)
+   SELECT 'z-fc-' || w.id, w.id, 'Final Consumption', 'Final Consumption', 'Protected', TRUE, 'Final Consumption'
+   FROM warehouses w
+   WHERE w.deleted_at IS NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM storage_zones sz WHERE sz.warehouse_id = w.id AND sz.zone_type = 'Final Consumption'
+     );`,
+
+  `INSERT INTO storage_zones (id, warehouse_id, code, name, temp_range, is_protected, zone_type)
+   SELECT 'z-wo-' || w.id, w.id, 'Written Off', 'Written Off', 'Protected', TRUE, 'Written Off'
+   FROM warehouses w
+   WHERE w.deleted_at IS NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM storage_zones sz WHERE sz.warehouse_id = w.id AND sz.zone_type = 'Written Off'
+     );`
 ];
 
 async function runMigration() {

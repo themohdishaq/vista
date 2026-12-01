@@ -31,6 +31,14 @@ export function ImportItemsModal({
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successCount, setSuccessCount] = useState<number | null>(null);
+  const [dryRunResult, setDryRunResult] = useState<{
+    totalRows: number;
+    toCreate: number;
+    toUpdate: number;
+    localItemCount: number;
+    rejectedCount: number;
+    rejectedRows: Array<{ rowNumber: number; name: string; reason: string }>;
+  } | null>(null);
 
   useEffect(() => {
     if (propWarehouses.length > 0) {
@@ -71,13 +79,14 @@ VST-104,Chlorhexidine Gluconate 4%,Hygiene,Bottle,LOT-CHG-2026,Sterilization Sub
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setError(null);
+    setDryRunResult(null);
+    setSuccessCount(null);
     if (e.target.files && e.target.files[0]) {
       setSelectedFile(e.target.files[0]);
     }
   };
 
-  const handleImport = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runImportRequest = async (mode: 'dry_run' | 'commit') => {
     if (!selectedFile) {
       setError('Please choose an Excel (.xlsx, .xls) or CSV file to import.');
       return;
@@ -90,6 +99,7 @@ VST-104,Chlorhexidine Gluconate 4%,Hygiene,Bottle,LOT-CHG-2026,Sterilization Sub
       const formData = new FormData();
       formData.append('file', selectedFile);
       formData.append('warehouseId', warehouseId || 'wh-001');
+      formData.append('mode', mode);
 
       const res = await fetch('/api/items/import', {
         method: 'POST',
@@ -99,7 +109,20 @@ VST-104,Chlorhexidine Gluconate 4%,Hygiene,Bottle,LOT-CHG-2026,Sterilization Sub
       const data = await res.json();
 
       if (!res.ok || !data.success) {
-        setError(data.message || 'Failed to import items from spreadsheet.');
+        setError(data.message || 'Failed to process spreadsheet.');
+        setIsProcessing(false);
+        return;
+      }
+
+      if (mode === 'dry_run') {
+        setDryRunResult({
+          totalRows: data.totalRows || 0,
+          toCreate: data.toCreate || 0,
+          toUpdate: data.toUpdate || 0,
+          localItemCount: data.localItemCount || 0,
+          rejectedCount: data.rejectedCount || 0,
+          rejectedRows: data.rejectedRows || [],
+        });
         setIsProcessing(false);
         return;
       }
@@ -115,6 +138,11 @@ VST-104,Chlorhexidine Gluconate 4%,Hygiene,Bottle,LOT-CHG-2026,Sterilization Sub
       setError('Network or upload error: ' + err.message);
       setIsProcessing(false);
     }
+  };
+
+  const handleImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runImportRequest(dryRunResult ? 'commit' : 'dry_run');
   };
 
   return (
@@ -206,6 +234,43 @@ VST-104,Chlorhexidine Gluconate 4%,Hygiene,Bottle,LOT-CHG-2026,Sterilization Sub
             </div>
           </div>
 
+          {/* Dry Run Result Preview (Procedures A3 & A4) */}
+          {dryRunResult && (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[#0a2540]">Dry Run Summary ({dryRunResult.totalRows} rows)</span>
+                <span className="text-[11px] font-semibold text-[#008a90]">Ready to Commit</span>
+              </div>
+              <div className="grid grid-cols-4 gap-2 text-center">
+                <div className="rounded-lg bg-white p-2 border border-slate-200">
+                  <div className="text-[10px] text-slate-500">Create</div>
+                  <div className="font-mono font-bold text-emerald-600">{dryRunResult.toCreate}</div>
+                </div>
+                <div className="rounded-lg bg-white p-2 border border-slate-200">
+                  <div className="text-[10px] text-slate-500">Update</div>
+                  <div className="font-mono font-bold text-sky-600">{dryRunResult.toUpdate}</div>
+                </div>
+                <div className="rounded-lg bg-white p-2 border border-slate-200">
+                  <div className="text-[10px] text-slate-500">LOC- Items</div>
+                  <div className="font-mono font-bold text-amber-600">{dryRunResult.localItemCount}</div>
+                </div>
+                <div className="rounded-lg bg-white p-2 border border-slate-200">
+                  <div className="text-[10px] text-slate-500">Rejected</div>
+                  <div className="font-mono font-bold text-rose-600">{dryRunResult.rejectedCount}</div>
+                </div>
+              </div>
+              {dryRunResult.rejectedRows.length > 0 && (
+                <div className="max-h-24 overflow-y-auto rounded-lg bg-rose-50 border border-rose-200 p-2 text-[11px] text-rose-800 space-y-1">
+                  {dryRunResult.rejectedRows.slice(0, 5).map((r) => (
+                    <div key={r.rowNumber}>
+                      Row {r.rowNumber} ({r.name}): {r.reason}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Error Message */}
           {error && (
             <div className="flex items-center gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700">
@@ -233,19 +298,28 @@ VST-104,Chlorhexidine Gluconate 4%,Hygiene,Bottle,LOT-CHG-2026,Sterilization Sub
               Cancel
             </button>
             <button
-              type="submit"
+              type="button"
+              onClick={() => runImportRequest('dry_run')}
+              disabled={isProcessing || !selectedFile}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-[#008a90] text-[#008a90] hover:bg-teal-50 font-bold disabled:opacity-50 cursor-pointer"
+            >
+              <span>Dry Run</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runImportRequest('commit')}
               disabled={isProcessing || !selectedFile}
               className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#008a90] hover:bg-[#00747a] text-white font-bold disabled:opacity-50 cursor-pointer shadow-md shadow-teal-950/20"
             >
               {isProcessing ? (
                 <>
                   <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Importing...</span>
+                  <span>Processing...</span>
                 </>
               ) : (
                 <>
                   <Upload className="w-3.5 h-3.5" />
-                  <span>Start Import</span>
+                  <span>{dryRunResult ? 'Commit Import' : 'Commit Direct'}</span>
                 </>
               )}
             </button>

@@ -1,5 +1,33 @@
 [
   {
+    "id": "usr-1796120762269",
+    "fullName": "Sita Gurung",
+    "username": "staff.msu@vista.com",
+    "email": "staff.msu@vista.com",
+    "role": "Warehouse Staff",
+    "status": "Active",
+    "lastLogin": "Never",
+    "phone": "03477631929",
+    "warehouseId": "wh-1796119001961",
+    "warehouseAccess": "[NEP01-MSU] MSU (Medical Supply Unit)",
+    "permissionsCount": 18,
+    "password": "staff.msu@vista.com"
+  },
+  {
+    "id": "usr-1796120677392",
+    "fullName": "Aarav Sharma",
+    "username": "manager.msu@vista.com",
+    "email": "manager.msu@vista.com",
+    "role": "Inventory Manager",
+    "status": "Active",
+    "lastLogin": "Never",
+    "phone": "034003192982",
+    "warehouseId": "wh-1796119001961",
+    "warehouseAccess": "[NEP01-MSU] MSU (Medical Supply Unit)",
+    "permissionsCount": 36,
+    "password": "manager.msu@vista.com"
+  },
+  {
     "id": "usr-1795775309603",
     "fullName": "nepal staff",
     "username": "nepal.staff@vista.com",

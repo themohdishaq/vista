@@ -23,6 +23,13 @@ export interface InventoryItem {
   batchNumber?: string;       // e.g. "LOT-2026-01"
   subkit?: string;            // e.g. "Trauma Subkit A"
   module?: string;            // e.g. "Emergency Care"
+  boxCode?: string;           // e.g. "CRC-DG1-1"
+  tray?: string;              // e.g. "Compressor 3"
+  dg?: boolean;               // Dangerous Goods flag
+  unitCost?: number;          // Cost per unit
+  requiredQty?: number;       // Required kit quantity
+  isLocalItem?: boolean;      // True if temporary LOC- item without D365 code
+  d365LinkedCode?: string;    // Official D365 code once linked
   stockQuantity: number;
   status: ItemStatus;
   expiryDate: string;         // e.g. "Dec 31, 2026" or "-"

@@ -8,13 +8,28 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import { ShieldAlert, CheckCircle2, Download, RefreshCw } from 'lucide-react';
+import Link from 'next/link';
+import {
+  ShieldAlert,
+  CheckCircle2,
+  Download,
+  RefreshCw,
+  Building2,
+  AlertTriangle,
+  ArrowLeft,
+  Layers,
+  ClipboardCheck,
+} from 'lucide-react';
 import { DiscrepancyShortageTable } from '@/components/manager/dashboard/DiscrepancyShortageTable';
 import { LogDiscrepancyModal } from '@/components/manager/dashboard/LogDiscrepancyModal';
 import { DiscrepancyRecord } from '@/types/manager';
 
 export default function ManagerDiscrepanciesPage() {
   const [discrepancies, setDiscrepancies] = useState<DiscrepancyRecord[]>([]);
+  const [liveItems, setLiveItems] = useState<Array<{ id: string; code: string; name: string; unit: string }>>([]);
+  const [assignedWarehouseName, setAssignedWarehouseName] = useState('Assigned Warehouse');
+  const [managerName, setManagerName] = useState('Warehouse Manager');
+  const [isUnassigned, setIsUnassigned] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -22,26 +37,58 @@ export default function ManagerDiscrepanciesPage() {
   const fetchDiscrepancies = async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/staff/incidents');
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        const mapped: DiscrepancyRecord[] = json.data.map((inc: any) => ({
-          id: inc.id,
-          refNo: inc.ticket_number || inc.ticketNo || inc.id,
-          itemCode: inc.item_code || inc.itemCode || 'SKU',
-          itemName: inc.item_name || inc.itemName || 'Inventory Item',
-          issueType: (inc.type === 'Damaged' ? 'Damaged' : inc.type === 'Variance' ? 'Variance' : 'Shortage') as any,
-          expectedQty: (inc.quantity || 10) + 10,
-          actualQty: 10,
-          variance: -(inc.quantity || 5),
-          unit: 'Units',
-          warehouse: inc.warehouse_name || 'Assigned Facility',
-          location: 'Floor Zone A',
-          reportedBy: inc.reported_by_name || inc.reportedBy || 'Floor Staff',
-          date: inc.created_at ? new Date(inc.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Recently',
-          status: inc.status === 'Resolved' ? 'Resolved' : 'Investigating',
-          resolutionNotes: inc.description || inc.resolution_notes,
-        }));
+      const [meRes, itemsRes, incRes] = await Promise.all([
+        fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/items', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/staff/incidents', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+      ]);
+
+      if (meRes?.authenticated) {
+        if (meRes.warehouseName) setAssignedWarehouseName(meRes.warehouseName);
+        if (meRes.user?.name) setManagerName(meRes.user.name);
+        setIsUnassigned(Boolean(meRes.isUnassigned));
+      }
+
+      if (itemsRes?.success && Array.isArray(itemsRes.data)) {
+        setLiveItems(itemsRes.data);
+      }
+
+      if (incRes?.success && Array.isArray(incRes.data)) {
+        const mapped: DiscrepancyRecord[] = incRes.data.map((inc: any) => {
+          const qty = Math.abs(Number(inc.quantity) || 1);
+          const mappedStatus: DiscrepancyRecord['status'] =
+            inc.status === 'Resolved' || inc.status === 'Resolved - Written Off'
+              ? 'Resolved'
+              : inc.status === 'Quarantined'
+              ? 'Quarantined'
+              : 'Investigating';
+
+          return {
+            id: inc.id,
+            refNo: inc.ticket_number || inc.ticketNo || inc.id,
+            itemCode: inc.item_code || inc.itemCode || 'SKU',
+            itemName: inc.item_name || inc.itemName || 'Inventory Item',
+            issueType: (inc.type === 'Damaged'
+              ? 'Damaged'
+              : inc.type === 'Variance'
+              ? 'Variance'
+              : inc.type === 'Expired'
+              ? 'Expired'
+              : 'Shortage') as DiscrepancyRecord['issueType'],
+            expectedQty: qty,
+            actualQty: 0,
+            variance: -qty,
+            unit: 'Units',
+            warehouse: inc.warehouse_name || assignedWarehouseName,
+            location: inc.batch_number ? `Batch ${inc.batch_number}` : 'Assigned Floor Zone',
+            reportedBy: inc.reported_by_name || inc.reportedBy || 'Floor Staff',
+            date: inc.created_at
+              ? new Date(inc.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+              : 'Recently',
+            status: mappedStatus,
+            resolutionNotes: inc.description || inc.resolution_notes,
+          };
+        });
         setDiscrepancies(mapped);
       }
     } catch (err) {
@@ -62,42 +109,46 @@ export default function ManagerDiscrepanciesPage() {
 
   const handleAdd = async (rec: DiscrepancyRecord) => {
     try {
-      await fetch('/api/staff/incidents', {
+      const res = await fetch('/api/staff/incidents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: rec.issueType,
           itemId: rec.itemCode,
-          quantity: Math.abs(rec.variance),
+          quantity: Math.abs(rec.variance) || 1,
           description: rec.resolutionNotes || `Manager discrepancy log: ${rec.refNo}`,
         }),
       });
-      setDiscrepancies((prev) => [rec, ...prev]);
-      showToast(`Logged discrepancy ${rec.refNo}.`);
-      fetchDiscrepancies();
+      const json = await res.json();
+      if (res.ok && json.success) {
+        showToast(`Logged discrepancy ${json.ticketNumber || rec.refNo}.`);
+        await fetchDiscrepancies();
+      } else {
+        showToast(json.message || 'Failed to log discrepancy.');
+      }
     } catch {
-      showToast(`Logged discrepancy locally.`);
+      showToast('Network error logging discrepancy.');
     }
   };
 
   const handleResolve = async (d: DiscrepancyRecord) => {
     try {
-      await fetch('/api/staff/incidents', {
+      const res = await fetch('/api/staff/incidents', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: d.id,
           status: 'Resolved',
-          notes: 'Reconciled and balance adjusted by Manager.',
+          notes: `Reconciled and verified by ${managerName}.`,
         }),
       });
-      setDiscrepancies((prev) =>
-        prev.map((item) =>
-          item.id === d.id ? { ...item, status: 'Resolved' } : item
-        )
-      );
-      showToast(`Discrepancy ${d.refNo} marked as resolved.`);
-      fetchDiscrepancies();
+      const json = await res.json();
+      if (res.ok && json.success) {
+        showToast(`Discrepancy ${d.refNo} marked as resolved.`);
+        await fetchDiscrepancies();
+      } else {
+        showToast(json.message || 'Failed to resolve discrepancy.');
+      }
     } catch {
       showToast('Failed to resolve discrepancy.');
     }
@@ -144,32 +195,68 @@ export default function ManagerDiscrepanciesPage() {
             <ShieldAlert className="w-5 h-5 stroke-[2.5]" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              Shortages &amp; Discrepancy Log
-            </h1>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                Shortages &amp; Discrepancy Log
+              </h1>
+              {assignedWarehouseName && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#008a90] bg-teal-50 px-2.5 py-0.5 rounded-full border border-teal-200">
+                  <Building2 className="w-3 h-3" />
+                  {assignedWarehouseName}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500">
-              Identify physical inventory shortages, damaged goods, carrier count variances, and quarantine write-offs
+              Review floor staff shortage escalations, damaged stock, and count variances for your assigned warehouse
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Link
+            href="/manager"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Dashboard</span>
+          </Link>
+          <Link
+            href="/manager/stock"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#008a90]" />
+            <span>Stock</span>
+          </Link>
+          <Link
+            href="/manager/approvals"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-amber-600" />
+            <span>Approvals</span>
+          </Link>
           <button
             onClick={fetchDiscrepancies}
-            className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors"
+            className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors cursor-pointer"
             title="Refresh"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#008a90]' : ''}`} />
           </button>
           <button
             onClick={handleExportCSV}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#008a90] hover:bg-[#00747a] text-white text-xs font-bold shadow-xs transition-colors"
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#008a90] hover:bg-[#00747a] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export Incident Log</span>
           </button>
         </div>
       </div>
+
+      {isUnassigned && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+          <span>Your manager account is not assigned to a warehouse facility yet. Contact an Administrator to assign a warehouse.</span>
+        </div>
+      )}
 
       <DiscrepancyShortageTable
         discrepancies={discrepancies}
@@ -181,6 +268,9 @@ export default function ManagerDiscrepanciesPage() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onAddDiscrepancy={handleAdd}
+        items={liveItems}
+        assignedWarehouseName={assignedWarehouseName}
+        managerName={managerName}
       />
     </div>
   );

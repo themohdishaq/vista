@@ -134,7 +134,7 @@ async function seedDatabase() {
     const users = [
       {
         id: 'usr-admin-001',
-        full_name: 'John Smith (Super Admin)',
+        full_name: 'admin (Super Admin)',
         username: 'admin@vista.com',
         email: 'admin@vista.com',
         password_hash: 'admin123',

@@ -21,10 +21,13 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { IssueStockModal } from '@/components/staff/modals/IssueStockModal';
-import { StockIssueRecord } from '@/types/staff';
+import { StockIssueRecord, AssignedBinItem } from '@/types/staff';
 
 export default function StaffIssuePage() {
   const [issuesList, setIssuesList] = useState<StockIssueRecord[]>([]);
+  const [bins, setBins] = useState<AssignedBinItem[]>([]);
+  const [operatorName, setOperatorName] = useState<string>('Warehouse Staff');
+  const [assignedWarehouseId, setAssignedWarehouseId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -38,8 +41,46 @@ export default function StaffIssuePage() {
   const fetchIssuesLedger = async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/movements?limit=50');
-      const json = await res.json();
+      const [meRes, dashRes, stockRes, movRes] = await Promise.all([
+        fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/staff/dashboard', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/stock', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/movements?limit=50', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+      ]);
+
+      if (meRes?.authenticated) {
+        if (meRes.user?.name) setOperatorName(meRes.user.name);
+        if (meRes.warehouseId) setAssignedWarehouseId(meRes.warehouseId);
+      }
+
+      const dashBins: AssignedBinItem[] = Array.isArray(dashRes?.data?.bins) ? dashRes.data.bins : [];
+      const nonEmptyDashBins = dashBins.filter((b) => b.availableStock > 0 && !b.isEmpty);
+      if (nonEmptyDashBins.length > 0) {
+        setBins(nonEmptyDashBins);
+      } else if (stockRes?.success && Array.isArray(stockRes.data)) {
+        const mappedBins: AssignedBinItem[] = stockRes.data
+          .filter((s: any) => Number(s.available) > 0)
+          .map((s: any, idx: number) => ({
+            binCode: `Bay-${String(idx + 1).padStart(2, '0')}`,
+            itemCode: s.code,
+            itemName: s.name,
+            category: s.category || 'Medical Supplies',
+            availableStock: Number(s.available) || 0,
+            reservedStock: Number(s.reserved) || 0,
+            unit: s.unit || 'Box',
+            batchNo: s.batchNumber || 'LOT-GENERAL',
+            lotNumber: s.batchNumber || 'LOT-GENERAL',
+            expiryDate: 'N/A',
+            isLowStock: s.status === 'Low Stock',
+            minThreshold: 10,
+            isEmpty: false,
+          }));
+        setBins(mappedBins);
+      } else {
+        setBins([]);
+      }
+
+      const json = movRes;
       if (json.success && Array.isArray(json.data)) {
         const issues: StockIssueRecord[] = json.data
           .filter((m: any) => m.type === 'Issue' || m.type === 'ISSUE')
@@ -90,7 +131,11 @@ export default function StaffIssuePage() {
       });
       const data = await res.json();
       if (data.success) {
-        showToast(`Dispatched ${record.quantityIssued} ${record.unit} of ${record.itemName} to ${record.ward}.`);
+        if (data.data?.pendingApproval) {
+          showToast(data.data.message || 'DG item check-out routed to Manager for approval.');
+        } else {
+          showToast(`Dispatched ${record.quantityIssued} ${record.unit} of ${record.itemName} to ${record.ward}.`);
+        }
         fetchIssuesLedger();
       } else {
         showToast(data.message || 'Error recording stock issue.');
@@ -329,6 +374,9 @@ Date: ___________________________________
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onRecordIssued={handleRecordIssued}
+        operatorName={operatorName}
+        assignedWarehouseId={assignedWarehouseId}
+        bins={bins}
       />
     </div>
   );

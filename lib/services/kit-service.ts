@@ -16,76 +16,12 @@ declare global {
 
 function initRuntimeKits(): KitRecord[] {
   if (!globalThis.__vista_runtime_kits__) {
-    globalThis.__vista_runtime_kits__ = [
-      {
-        id: 'kit-001',
-        code: 'KIT-001',
-        name: 'First Aid Kit Standard (Clinic)',
-        category: 'Medical Kits',
-        componentCount: 5,
-        components: [
-          { itemCode: 'VST-001', itemName: 'Surgical Mask 3-Ply', quantity: 5, unit: 'Box', optional: false },
-          { itemCode: 'VST-002', itemName: 'Nitrile Examination Gloves', quantity: 2, unit: 'Box', optional: false },
-          { itemCode: 'VST-003', itemName: 'Sterile Elastic Bandage 10cm', quantity: 2, unit: 'Pack', optional: false },
-          { itemCode: 'VST-007', itemName: 'Antiseptic Povidone Swabs', quantity: 10, unit: 'Pack', optional: false },
-          { itemCode: 'VST-011', itemName: 'Trauma Stainless Shears', quantity: 1, unit: 'Unit', optional: false },
-        ],
-        status: 'Active',
-        lastUpdated: 'Today at 09:30 AM',
-        description: 'Primary triage first aid kit containing standard wound dressing and infection barrier supplies.',
-        packagingType: 'Waterproof High-Impact ABS Case',
-        weightKg: 1.8,
-        targetStation: 'Assembly Bay 2',
-        inStockKits: 145,
-      },
-      {
-        id: 'kit-002',
-        code: 'KIT-002',
-        name: 'Emergency Response Kit (ER)',
-        category: 'Emergency Kits',
-        componentCount: 6,
-        components: [
-          { itemCode: 'VST-004', itemName: 'Disposable Syringe 5ml', quantity: 10, unit: 'Box', optional: false },
-          { itemCode: 'VST-005', itemName: 'IV Infusion Set Sterile', quantity: 4, unit: 'Pack', optional: false },
-          { itemCode: 'VST-008', itemName: 'Emergency Hemostatic Gauze', quantity: 4, unit: 'Pack', optional: false },
-          { itemCode: 'VST-002', itemName: 'Nitrile Examination Gloves', quantity: 4, unit: 'Box', optional: false },
-          { itemCode: 'VST-010', itemName: 'Digital Blood Pressure Monitor', quantity: 1, unit: 'Unit', optional: false },
-          { itemCode: 'VST-012', itemName: 'Chest Seal Occlusive Dressing', quantity: 2, unit: 'Pack', optional: false },
-        ],
-        status: 'Active',
-        lastUpdated: 'Yesterday at 16:45 PM',
-        description: 'Advanced trauma and critical stabilization kit for emergency room deployable carts.',
-        packagingType: 'Heavy-Duty Cordura Tactical Bag',
-        weightKg: 3.5,
-        targetStation: 'Assembly Bay 1',
-        inStockKits: 82,
-      },
-      {
-        id: 'kit-003',
-        code: 'KIT-003',
-        name: 'Outpatient Dressing Kit',
-        category: 'Medical Kits',
-        componentCount: 4,
-        components: [
-          { itemCode: 'VST-003', itemName: 'Sterile Elastic Bandage 10cm', quantity: 3, unit: 'Pack', optional: false },
-          { itemCode: 'VST-007', itemName: 'Antiseptic Povidone Swabs', quantity: 8, unit: 'Pack', optional: false },
-          { itemCode: 'VST-001', itemName: 'Surgical Mask 3-Ply', quantity: 2, unit: 'Box', optional: false },
-          { itemCode: 'VST-009', itemName: 'Hand Sanitizer 500ml', quantity: 1, unit: 'Bottle', optional: false },
-        ],
-        status: 'Active',
-        lastUpdated: 'Apr 28, 2025 11:15 AM',
-        description: 'Outpatient clinic routine surgical wound redressing and hygiene supplies.',
-        packagingType: 'Sterile Sealed Poly Pack',
-        weightKg: 0.9,
-        targetStation: 'Assembly Bay 3',
-        inStockKits: 110,
-      },
-    ];
+    globalThis.__vista_runtime_kits__ = [];
   }
   return globalThis.__vista_runtime_kits__;
 }
 
-export async function getKits(): Promise<KitRecord[]> {
+export async function getKits(warehouseId?: string | null): Promise<KitRecord[]> {
   try {
     const kitRows = await sql.query(`
       SELECT k.*, 
@@ -97,48 +33,87 @@ export async function getKits(): Promise<KitRecord[]> {
       ORDER BY k.code ASC;
     `);
 
+    if (!kitRows || kitRows.length === 0) {
+      return [];
+    }
+
+    const compParams: any[] = [];
+    const whFilter = warehouseId ? `AND sb.warehouse_id = $1` : '';
+    if (warehouseId) compParams.push(warehouseId);
+
     const componentRows = await sql.query(`
       SELECT kc.kit_id, kc.quantity, kc.is_optional,
-             i.code as item_code, i.name as item_name, i.unit,
-             i.batch_number, i.subkit, i.module
+             i.id as item_id, i.code as item_code, i.name as item_name, i.unit,
+             i.batch_number, i.subkit, i.module, COALESCE(i.dg, FALSE) as dg,
+             COALESCE(SUM(sb.quantity_on_hand - sb.quantity_reserved), 0)::int as available_qty,
+             MIN(sb.expiry_date) as min_expiry
       FROM kit_components kc
       JOIN items i ON kc.item_id = i.id
-      WHERE i.deleted_at IS NULL;
-    `);
+      LEFT JOIN stock_balances sb ON sb.item_id = i.id AND sb.quantity_on_hand > 0 ${whFilter}
+      WHERE i.deleted_at IS NULL
+      GROUP BY kc.kit_id, kc.quantity, kc.is_optional, i.id, i.code, i.name, i.unit, i.batch_number, i.subkit, i.module, i.dg;
+    `, compParams);
 
     const componentsByKit = new Map<string, any[]>();
+    const deployIssuesByKit = new Map<string, string[]>();
+    const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
+
     for (const c of componentRows) {
       if (!componentsByKit.has(c.kit_id)) {
         componentsByKit.set(c.kit_id, []);
+        deployIssuesByKit.set(c.kit_id, []);
       }
+      const avail = Number(c.available_qty) || 0;
+      const req = Number(c.quantity) || 0;
+      const gap = Math.max(0, req - avail);
+      const minExp = c.min_expiry ? new Date(c.min_expiry) : null;
+      const isExpiring90 = minExp ? minExp.getTime() - Date.now() <= ninetyDaysMs : false;
+
+      if (!c.is_optional && gap > 0) {
+        deployIssuesByKit.get(c.kit_id)!.push(`${c.item_code}: gap of ${gap} ${c.unit}`);
+      }
+      if (isExpiring90) {
+        deployIssuesByKit.get(c.kit_id)!.push(`${c.item_code}: expires within 90 days or expired`);
+      }
+
       componentsByKit.get(c.kit_id)!.push({
         itemCode: c.item_code,
         itemName: c.item_name,
         quantity: c.quantity,
+        availableQty: avail,
+        gapQty: gap,
         unit: c.unit,
         batchNumber: c.batch_number || 'LOT-GENERAL',
         subkit: c.subkit || 'General',
         module: c.module || 'Core',
+        dg: Boolean(c.dg),
         optional: c.is_optional,
       });
     }
 
     if (kitRows && kitRows.length > 0) {
-      return kitRows.map((k: any) => ({
-        id: k.id,
-        code: k.code,
-        name: k.name,
-        category: k.category as KitCategory,
-        componentCount: k.component_count || 0,
-        components: componentsByKit.get(k.id) || [],
-        status: (k.is_active ? 'Active' : 'Inactive') as KitStatus,
-        lastUpdated: new Date(k.updated_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-        description: k.instructions || 'Standard medical preparation kit.',
-        packagingType: k.packaging_type || 'High-Impact ABS Case',
-        weightKg: Number(k.weight_kg) || 1.5,
-        targetStation: k.target_station || 'Station A1',
-        inStockKits: 145,
-      }));
+      return kitRows.map((k: any) => {
+        const issues = deployIssuesByKit.get(k.id) || [];
+        const comps = componentsByKit.get(k.id) || [];
+        const deployableStatus = comps.length > 0 && issues.length === 0 ? 'Deployable' : 'Not Deployable';
+        return {
+          id: k.id,
+          code: k.code,
+          name: k.name,
+          category: k.category as KitCategory,
+          componentCount: k.component_count || 0,
+          components: comps,
+          status: (k.is_active ? 'Active' : 'Inactive') as KitStatus,
+          deployableStatus,
+          deployabilityReasons: issues,
+          lastUpdated: new Date(k.updated_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+          description: k.instructions || 'Standard medical preparation kit.',
+          packagingType: k.packaging_type || 'High-Impact ABS Case',
+          weightKg: Number(k.weight_kg) || 1.5,
+          targetStation: k.target_station || 'Station A1',
+          inStockKits: 145,
+        };
+      });
     }
   } catch {
     // Runtime store fallback below

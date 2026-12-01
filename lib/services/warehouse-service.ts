@@ -698,9 +698,9 @@ export async function createWarehouse(data: Partial<WarehouseFacility>): Promise
       const zoneAId = `z-${Date.now()}-1`;
       const zoneBId = `z-${Date.now()}-2`;
       await sql.query(
-        `INSERT INTO storage_zones (id, warehouse_id, code, name, temp_range)
-         VALUES ($1, $2, 'Zone A', 'General Storage Bay', 'Ambient'),
-                ($3, $2, 'Zone B', 'Receiving & Quarantine', 'Ambient')
+        `INSERT INTO storage_zones (id, warehouse_id, code, name, temp_range, is_protected, zone_type)
+         VALUES ($1, $2, 'Zone A', 'General Storage Bay', 'Ambient', FALSE, 'Standard'),
+                ($3, $2, 'Zone B', 'Receiving & Quarantine', 'Ambient', FALSE, 'Standard')
          ON CONFLICT (id) DO NOTHING;`,
         [zoneAId, id, zoneBId]
       );
@@ -714,6 +714,25 @@ export async function createWarehouse(data: Partial<WarehouseFacility>): Promise
         [`bin-${Date.now()}-1`, zoneAId, id, `bin-${Date.now()}-2`, `bin-${Date.now()}-3`, zoneBId]
       );
     }
+
+    // Procedure A1: Always ensure protected areas exist: Final Consumption & Written Off
+    await sql.query(
+      `INSERT INTO storage_zones (id, warehouse_id, code, name, temp_range, is_protected, zone_type)
+       SELECT $1, $2, 'Final Consumption', 'Final Consumption', 'Protected', TRUE, 'Final Consumption'
+       WHERE NOT EXISTS (
+         SELECT 1 FROM storage_zones WHERE warehouse_id = $2 AND zone_type = 'Final Consumption'
+       );`,
+      [`z-fc-${id}`, id]
+    ).catch(() => {});
+
+    await sql.query(
+      `INSERT INTO storage_zones (id, warehouse_id, code, name, temp_range, is_protected, zone_type)
+       SELECT $1, $2, 'Written Off', 'Written Off', 'Protected', TRUE, 'Written Off'
+       WHERE NOT EXISTS (
+         SELECT 1 FROM storage_zones WHERE warehouse_id = $2 AND zone_type = 'Written Off'
+       );`,
+      [`z-wo-${id}`, id]
+    ).catch(() => {});
   } catch (err) {
     console.error(`PostgreSQL createWarehouse error for [${id}] ${newWh.name}:`, err);
   }

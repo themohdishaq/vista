@@ -43,7 +43,8 @@ export function CycleCountModal({
     if (isOpen) {
       const active = targetBin || (bins.length > 0 ? bins[0] : null);
       setSelectedBin(active);
-      setPhysicalCount(active ? String(active.availableStock) : '0');
+      // Procedure M4 & S9: Blind Cycle Count — never pre-fill system quantity
+      setPhysicalCount('');
     }
   }, [isOpen, targetBin, bins]);
 
@@ -121,7 +122,7 @@ export function CycleCountModal({
                   const b = bins.find((item) => item.binCode === e.target.value);
                   if (b) {
                     setSelectedBin(b);
-                    setPhysicalCount(String(b.availableStock));
+                    setPhysicalCount('');
                   }
                 }}
                 className="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs focus:border-[#008a90] focus:outline-none"
@@ -153,45 +154,24 @@ export function CycleCountModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block font-semibold text-slate-700 mb-1">
-                System Book Count
-              </label>
-              <div className="rounded-xl border border-slate-200 bg-slate-100 p-2.5 font-mono text-sm font-bold text-slate-700">
-                {systemCount} {unit}
-              </div>
+          <div className="space-y-2">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-[11px] text-amber-800 font-medium">
+              <strong>Blind Cycle Count:</strong> System book quantity is hidden. Count the physical shelf units and submit for Manager review.
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                Physical Shelf Count
+                Physical Shelf Count ({unit})
               </label>
               <input
                 type="number"
                 min="0"
                 required
+                placeholder="Enter counted quantity..."
                 value={physicalCount}
                 onChange={(e) => setPhysicalCount(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-white p-2.5 font-mono text-sm font-bold text-teal-800 focus:border-[#008a90] focus:outline-none"
               />
             </div>
-          </div>
-
-          {/* Variance Pill */}
-          <div
-            className={`p-3 rounded-xl border flex items-center justify-between transition-colors ${
-              variance === 0
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                : 'bg-rose-50 border-rose-200 text-rose-800'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 font-semibold">
-              <Scale className="w-4 h-4" />
-              <span>Calculated Audit Variance:</span>
-            </div>
-            <span className="font-mono font-bold text-sm">
-              {variance > 0 ? `+${variance}` : variance} {unit}
-            </span>
           </div>
 
           <div>

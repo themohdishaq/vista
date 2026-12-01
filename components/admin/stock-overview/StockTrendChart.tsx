@@ -20,7 +20,6 @@ import {
 
 export function StockTrendChart() {
   const [metricMode, setMetricMode] = useState<'Quantity' | 'Value'>('Quantity');
-  const [timeframe, setTimeframe] = useState<'Monthly' | 'Weekly'>('Monthly');
   const [rawTrend, setRawTrend] = useState<Array<{ date: string; totalStock: number; availableStock: number }>>([]);
 
   useEffect(() => {
@@ -100,15 +99,6 @@ export function StockTrendChart() {
             </select>
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
           </div>
-
-          {/* Period Button: Monthly */}
-          <button
-            type="button"
-            onClick={() => setTimeframe((prev) => (prev === 'Monthly' ? 'Weekly' : 'Monthly'))}
-            className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm"
-          >
-            {timeframe}
-          </button>
         </div>
 
       </div>

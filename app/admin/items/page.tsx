@@ -8,7 +8,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Plus, ChevronDown, FileSpreadsheet, CheckCircle2, Download } from 'lucide-react';
+import { Plus, ChevronDown, FileSpreadsheet, CheckCircle2, Download, Tag } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { ItemsStatGrid } from '@/components/admin/items/ItemsStatGrid';
 import { ItemsTable } from '@/components/admin/items/ItemsTable';
@@ -17,6 +17,7 @@ import { AddItemModal } from '@/components/admin/items/AddItemModal';
 import { EditItemModal } from '@/components/admin/items/EditItemModal';
 import { ImportItemsModal } from '@/components/admin/items/ImportItemsModal';
 import { BulkShareWarehouseModal } from '@/components/admin/items/BulkShareWarehouseModal';
+import { LocalItemsModal } from '@/components/admin/items/LocalItemsModal';
 import { InventoryItem, ItemsKPIData } from '@/types/items';
 
 export default function AdminItemsPage() {
@@ -26,6 +27,7 @@ export default function AdminItemsPage() {
   const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isLocalItemsOpen, setIsLocalItemsOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [bulkShareItemIds, setBulkShareItemIds] = useState<string[]>([]);
   const [isExporting, setIsExporting] = useState(false);
@@ -313,6 +315,17 @@ export default function AdminItemsPage() {
         <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
           <button
             type="button"
+            onClick={() => setIsLocalItemsOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 px-3.5 py-2.5 text-xs font-bold text-amber-800 shadow-sm transition-all cursor-pointer"
+          >
+            <Tag className="h-4 w-4 text-amber-700" />
+            <span>
+              Local Items ({items.filter((i) => i.isLocalItem || i.code.startsWith('LOC-')).length})
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportExcel}
             disabled={isExporting}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-700 shadow-sm transition-all cursor-pointer disabled:opacity-60"
@@ -400,6 +413,16 @@ export default function AdminItemsPage() {
         onSuccess={async (msg) => {
           showToast(msg);
           setBulkShareItemIds([]);
+          await fetchItems();
+        }}
+      />
+
+      {/* Local Items (LOC-) & D365 Linking Modal */}
+      <LocalItemsModal
+        isOpen={isLocalItemsOpen}
+        onClose={() => setIsLocalItemsOpen(false)}
+        onUpdated={async (msg) => {
+          showToast(msg);
           await fetchItems();
         }}
       />

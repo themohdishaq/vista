@@ -10,21 +10,27 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import {
   ShieldAlert,
   Plus,
   CheckCircle2,
   AlertTriangle,
   Scale,
-  Search,
   RefreshCw,
+  Building2,
+  ArrowLeft,
 } from 'lucide-react';
 import { ReportShortageModal } from '@/components/staff/modals/ReportShortageModal';
 import { IncidentReportsTable } from '@/components/staff/dashboard/IncidentReportsTable';
-import { StaffIncidentReport } from '@/types/staff';
+import { StaffIncidentReport, AssignedBinItem } from '@/types/staff';
 
 export default function StaffDiscrepanciesPage() {
   const [incidents, setIncidents] = useState<StaffIncidentReport[]>([]);
+  const [bins, setBins] = useState<AssignedBinItem[]>([]);
+  const [operatorName, setOperatorName] = useState('Floor Specialist');
+  const [assignedWarehouseName, setAssignedWarehouseName] = useState('');
+  const [isUnassigned, setIsUnassigned] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -37,22 +43,80 @@ export default function StaffDiscrepanciesPage() {
   const fetchDiscrepancies = async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/staff/incidents');
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        const shortages = json.data
-          .filter((i: any) => i.type === 'Shortage' || i.type === 'Discrepancy')
+      const [meRes, dashRes, stockRes, itemsRes, incRes] = await Promise.all([
+        fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/staff/dashboard', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/stock', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/items', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/staff/incidents', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+      ]);
+
+      if (meRes?.authenticated) {
+        if (meRes.user?.name) setOperatorName(meRes.user.name);
+        if (meRes.warehouseName) setAssignedWarehouseName(meRes.warehouseName);
+        setIsUnassigned(Boolean(meRes.isUnassigned));
+      }
+
+      const dashBins: AssignedBinItem[] = Array.isArray(dashRes?.data?.bins)
+        ? dashRes.data.bins.filter((b: AssignedBinItem) => !b.isEmpty && b.itemCode)
+        : [];
+      if (dashBins.length > 0) {
+        setBins(dashBins);
+      } else if (stockRes?.success && Array.isArray(stockRes.data) && stockRes.data.length > 0) {
+        setBins(
+          stockRes.data.map((s: any, idx: number) => ({
+            binCode: s.binCode || `Bay-${String(idx + 1).padStart(2, '0')}`,
+            itemCode: s.code,
+            itemName: s.name,
+            category: s.category || 'Medical Supplies',
+            availableStock: Number(s.available) || 0,
+            reservedStock: Number(s.reserved) || 0,
+            unit: s.unit || 'Box',
+            batchNo: s.batchNumber || 'LOT-GENERAL',
+            lotNumber: s.batchNumber || 'LOT-GENERAL',
+            expiryDate: 'N/A',
+            isLowStock: s.status === 'Low Stock',
+            minThreshold: 10,
+            isEmpty: false,
+          }))
+        );
+      } else if (itemsRes?.success && Array.isArray(itemsRes.data)) {
+        setBins(
+          itemsRes.data.map((item: any, idx: number) => ({
+            binCode: `Bay-${String(idx + 1).padStart(2, '0')}`,
+            itemCode: item.code,
+            itemName: item.name,
+            category: item.category || 'Medical Supplies',
+            availableStock: 0,
+            reservedStock: 0,
+            unit: item.unit || 'Box',
+            batchNo: item.batchNumber || 'LOT-GENERAL',
+            lotNumber: item.batchNumber || 'LOT-GENERAL',
+            expiryDate: 'N/A',
+            isLowStock: false,
+            minThreshold: 10,
+            isEmpty: false,
+          }))
+        );
+      } else {
+        setBins([]);
+      }
+
+      if (incRes?.success && Array.isArray(incRes.data)) {
+        const shortages = incRes.data
+          .filter((i: any) => i.type !== 'Quarantine Disposal')
           .map((i: any) => ({
             id: i.id,
             ticketNo: i.ticketNo || i.ticket_number || `DISC-${i.id}`,
-            type: 'Shortage' as const,
+            type: (i.type === 'Damaged' ? 'Damaged' : 'Shortage') as StaffIncidentReport['type'],
             itemCode: i.itemCode || i.item_code || 'SKU',
             itemName: i.itemName || i.item_name || 'Medical Supplies',
-            quantity: i.quantity || 1,
+            batchNumber: i.batch_number || 'LOT-GENERAL',
+            quantity: Number(i.quantity) || 1,
             unit: 'Units',
-            binLocation: i.warehouse_name || 'Zone A',
+            binLocation: i.warehouse_name || assignedWarehouseName || 'Assigned Warehouse',
             description: i.description || 'Missing units reported during floor picking.',
-            status: i.status || 'Pending Manager Review',
+            status: i.status || 'Under Investigation',
             reportedDate: i.created_at ? new Date(i.created_at).toLocaleDateString() : 'Today',
           }));
         setIncidents(shortages);
@@ -75,16 +139,17 @@ export default function StaffDiscrepanciesPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          type: 'Shortage',
+          type: inc.type === 'Damaged' ? 'Damaged' : 'Shortage',
           itemId: inc.itemCode,
+          batchNumber: inc.batchNumber,
           quantity: inc.quantity,
           description: inc.description || `Shortage of ${inc.quantity} units reported on floor.`,
         }),
       });
       const data = await res.json();
-      if (data.success) {
-        showToast(`Reported shortage discrepancy [${data.data?.ticketNo || inc.ticketNo}] for ${inc.itemName}. Escalated to Manager.`);
-        fetchDiscrepancies();
+      if (res.ok && data.success) {
+        showToast(`Reported shortage discrepancy [${data.ticketNumber || inc.ticketNo}] for ${inc.itemName}. Escalated to Manager.`);
+        await fetchDiscrepancies();
       } else {
         showToast(data.message || 'Error recording shortage.');
       }
@@ -123,15 +188,30 @@ export default function StaffDiscrepanciesPage() {
               <span>Physical vs System Variances</span>
             </div>
           </div>
-          <h1 className="font-sans text-2xl font-black tracking-tight text-[#0a2540] mt-1">
-            Report Stock Shortages and Discrepancies
-          </h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="font-sans text-2xl font-black tracking-tight text-[#0a2540] mt-1">
+              Report Stock Shortages and Discrepancies
+            </h1>
+            {assignedWarehouseName && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#008a90] bg-teal-50 px-2.5 py-0.5 rounded-full border border-teal-200 mt-1">
+                <Building2 className="w-3 h-3" />
+                {assignedWarehouseName}
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Responsibility 10 • Flag missing items, short deliveries, and bin count variances for manager investigation.
+            Responsibility 10 • Flag missing items, short deliveries, and bin count variances for your assigned Warehouse Manager.
           </p>
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto">
+          <Link
+            href="/staff"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Dashboard</span>
+          </Link>
           <button
             type="button"
             onClick={fetchDiscrepancies}
@@ -142,14 +222,22 @@ export default function StaffDiscrepanciesPage() {
           </button>
           <button
             type="button"
+            disabled={isUnassigned}
             onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+            className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
             <span>Report Shortage</span>
           </button>
         </div>
       </div>
+
+      {isUnassigned && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+          <span>Your staff account is not assigned to a warehouse facility yet. Contact an Administrator before reporting discrepancies.</span>
+        </div>
+      )}
 
       {/* Incident Reports Table */}
       <IncidentReportsTable
@@ -161,6 +249,8 @@ export default function StaffDiscrepanciesPage() {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onRecordShortage={handleRecord}
+        operatorName={operatorName}
+        bins={bins}
       />
     </div>
   );

@@ -43,53 +43,176 @@ import { ReturnAuditTrailModal } from '@/components/admin/returns/ReturnAuditTra
 import { ReturnRecord } from '@/types/returns';
 
 export default function ReturnsPage() {
-  const [dateRange, setDateRange] = useState('Apr 1 – Apr 30, 2025');
+  const [dateRange, setDateRange] = useState('Last 30 Days');
   const [selectedWarehouse, setSelectedWarehouse] = useState('All Warehouses');
+  const [liveWarehouses, setLiveWarehouses] = useState<string[]>([]);
   const [records, setRecords] = useState<ReturnRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetch('/api/movements')
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.success && Array.isArray(json.data)) {
-          const mapped: ReturnRecord[] = json.data.map((m: any, idx: number) => {
-            const isReturn = m.type === 'RECEIPT' || m.quantity > 0;
-            return {
-              id: m.id,
-              rmaNumber: m.referenceId || `RMA-${idx + 100}`,
-              date: m.dateTime || new Date().toLocaleDateString(),
-              type: isReturn ? 'Return' : 'Consumption',
-              sourceLocation: m.warehouse || 'Central Facility',
-              destinationFacility: m.warehouse || 'Main Depot',
-              reason: m.notes || (isReturn ? 'Excess Stock' : 'Operational Consumption'),
-              totalItems: 1,
-              quantity: Math.abs(m.quantity || 0),
-              estimatedValue: Math.abs(m.quantity || 0) * 15,
-              status: 'Approved',
-              requestedBy: m.performedBy || 'Staff Specialist',
-              items: [
-                {
-                  id: `ret-item-${idx}`,
-                  code: m.itemCode,
-                  name: m.itemName,
-                  category: 'Medical Supplies',
-                  lotNumber: m.batchNumber || 'LOT-GENERAL',
-                  quantity: Math.abs(m.quantity || 0),
-                  unit: 'Units',
-                  unitCost: 15,
-                  condition: 'Good / Unopened',
-                },
-              ],
-            };
+  const loadReturnsAndConsumption = async () => {
+    try {
+      const [retRes, movRes, whRes] = await Promise.all([
+        fetch('/api/returns', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/movements?limit=100', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/warehouses', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+      ]);
+
+      if (whRes?.success && Array.isArray(whRes.data)) {
+        setLiveWarehouses(whRes.data.map((w: any) => w.name).filter(Boolean));
+      }
+
+      const combined: ReturnRecord[] = [];
+
+      // 1. Map live Returns & Quarantine records from /api/returns
+      if (retRes?.success && Array.isArray(retRes.data)) {
+        for (const r of retRes.data) {
+          const reasonLower = `${r.type || ''} ${r.condition || ''} ${r.reason || ''}`.toLowerCase();
+          let mappedReason: ReturnRecord['reason'] = 'Other';
+          if (reasonLower.includes('damag') || r.type === 'Damaged Quarantine') mappedReason = 'Damaged';
+          else if (reasonLower.includes('expir') || r.type === 'Expired Write-off') mappedReason = 'Expired';
+          else if (reasonLower.includes('duplic')) mappedReason = 'Duplicate';
+
+          const mappedStatus: ReturnRecord['status'] =
+            r.status === 'Restocked'
+              ? 'Approved'
+              : r.status === 'Quarantined for Disposal'
+              ? 'Completed'
+              : r.status === 'Rejected'
+              ? 'Rejected'
+              : 'Pending';
+
+          const formattedAuthDate = r.authorizedAt
+            ? new Date(r.authorizedAt).toLocaleString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : r.status === 'Pending Manager Authorization'
+            ? 'Pending'
+            : r.reportedDate;
+
+          const actorName = r.reportedBy || 'Staff Specialist';
+          const approverName =
+            r.authorizedBy ||
+            (r.status === 'Pending Manager Authorization' ? 'Pending Manager Review' : 'Warehouse Manager');
+
+          combined.push({
+            id: r.id,
+            documentId: r.docNo,
+            dateTime: r.reportedDate,
+            type: 'Return',
+            reason: mappedReason,
+            itemName: r.itemName,
+            itemCode: r.itemCode,
+            quantity: Number(r.quantity) || 0,
+            unit: r.unit || 'Units',
+            warehouse: r.warehouse || 'Assigned Warehouse',
+            location: r.origin || 'Field / Ward Origin',
+            reference: `${r.docNo}${r.batchNumber ? ` (${r.batchNumber})` : ''}`,
+            remarks: r.dispositionNotes ? `${r.reason} — ${r.dispositionNotes}` : r.reason || 'Return logged.',
+            status: mappedStatus,
+            requestedBy: actorName,
+            reviewedBy: approverName,
+            approvedBy: approverName,
+            approvalDate: formattedAuthDate,
+            documentName: 'Return_Authorization_Voucher.pdf',
+            estimatedValue: Number(r.estimatedValue) || 0,
+            timeline: [
+              {
+                step: `${r.type || 'Return'} Logged`,
+                time: r.reportedDate,
+                actor: actorName,
+                role: 'Reporter',
+                completed: true,
+                notes: r.reason,
+              },
+              {
+                step:
+                  r.status === 'Pending Manager Authorization'
+                    ? 'Awaiting Manager Authorization'
+                    : `Manager Disposition: ${r.status}`,
+                time: formattedAuthDate,
+                actor: approverName,
+                role: 'Warehouse Manager',
+                completed: r.status !== 'Pending Manager Authorization',
+                notes:
+                  r.dispositionNotes ||
+                  (r.status === 'Pending Manager Authorization'
+                    ? 'Awaiting manager inspection & restock/condemn decision.'
+                    : 'Disposition completed.'),
+              },
+            ],
           });
-          setRecords(mapped);
-          if (mapped.length > 0) {
-            setSelectedRecordId(mapped[0].id);
-          }
         }
-      })
-      .catch((err) => console.error('Failed to load returns records:', err));
+      }
+
+      // 2. Map Consumption movements (ISSUE / ADJUSTMENT) from /api/movements
+      if (movRes?.success && Array.isArray(movRes.data)) {
+        for (const m of movRes.data) {
+          if (m.type !== 'Issue' && m.type !== 'Adjustment') continue;
+
+          const notesLower = (m.notes || '').toLowerCase();
+          let mappedReason: ReturnRecord['reason'] = 'Usage';
+          if (notesLower.includes('damag')) mappedReason = 'Damaged';
+          else if (notesLower.includes('expir')) mappedReason = 'Expired';
+
+          const docId =
+            m.reference && m.reference !== '--'
+              ? m.reference
+              : `CS-${String(m.id).slice(0, 8).toUpperCase()}`;
+          const qty = Math.abs(Number(m.quantity) || 0);
+          const actorName = m.performedBy || 'Staff Specialist';
+
+          combined.push({
+            id: m.id,
+            documentId: docId,
+            dateTime: m.dateTime,
+            type: 'Consumption',
+            reason: mappedReason,
+            itemName: m.itemName,
+            itemCode: m.itemCode,
+            quantity: qty,
+            unit: 'Units',
+            warehouse: m.warehouse || 'Assigned Warehouse',
+            location: m.location || 'General Bay',
+            reference: `${docId}${m.batchNumber ? ` (${m.batchNumber})` : ''}`,
+            remarks: m.notes || 'Operational consumption / ward issue.',
+            status: 'Completed',
+            requestedBy: actorName,
+            reviewedBy: actorName,
+            approvedBy: 'Auto-Authorized Issue',
+            approvalDate: m.dateTime,
+            documentName: 'Consumption_Issue_Voucher.pdf',
+            estimatedValue: qty * 15,
+            timeline: [
+              {
+                step: 'Consumption / Stock Issue Recorded',
+                time: m.dateTime,
+                actor: actorName,
+                role: 'Floor Specialist',
+                completed: true,
+                notes: m.notes || 'Dispensed from assigned warehouse bin.',
+              },
+            ],
+          });
+        }
+      }
+
+      setRecords(combined);
+      if (combined.length > 0) {
+        setSelectedRecordId((prev) =>
+          prev && combined.some((r) => r.id === prev) ? prev : combined[0].id
+        );
+      }
+    } catch (err) {
+      console.error('Failed to load returns records:', err);
+    }
+  };
+
+  useEffect(() => {
+    loadReturnsAndConsumption();
   }, []);
 
   // Modals state
@@ -227,7 +350,8 @@ export default function ReturnsPage() {
     showToast('Returns & Consumption log exported to CSV.');
   };
 
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
+    await loadReturnsAndConsumption();
     showToast('Inventory returns and consumption records refreshed.');
   };
 
@@ -310,7 +434,7 @@ export default function ReturnsPage() {
             </button>
             {isWarehouseOpen && (
               <div className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-lg z-20 py-1 text-xs">
-                {['All Warehouses', 'Main Warehouse', 'East Warehouse', 'West Warehouse', 'North Warehouse'].map(
+                {['All Warehouses', ...liveWarehouses].map(
                   (wh) => (
                     <button
                       key={wh}

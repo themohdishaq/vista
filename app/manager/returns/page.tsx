@@ -10,6 +10,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import {
   RotateCcw,
   CheckCircle2,
@@ -17,43 +18,24 @@ import {
   Building2,
   AlertTriangle,
   Download,
-  Filter,
   Search,
   RefreshCw,
   Plus,
-  ShieldAlert,
   Archive,
-  ThermometerSnowflake,
   Trash2,
-  FileCheck2,
   Clock,
   Layers,
+  ArrowLeft,
+  ClipboardCheck,
 } from 'lucide-react';
 import { ReturnReviewRecord, ReturnReviewType, ReturnCondition } from '@/lib/services/return-service';
 
-const FIM_WAREHOUSES = [
-  'Central Medical Store (Kathmandu)',
-  'Pokhara Regional Depot',
-  'Biratnagar Distribution Depot',
-  'Nepalgunj Transit Depot',
-  'Dhangadhi Regional Depot',
-];
-
-const FIM_ITEMS_CATALOG = [
-  { id: 'item-001', code: 'VST-001', name: 'Surgical Mask 3-Ply', unit: 'Box', cost: 18.5 },
-  { id: 'item-002', code: 'VST-002', name: 'Examination Gloves (Nitrile)', unit: 'Box', cost: 22.0 },
-  { id: 'item-003', code: 'VST-003', name: 'Gauze Bandage 10cm x 5m', unit: 'Roll', cost: 12.0 },
-  { id: 'item-004', code: 'VST-004', name: 'IV Saline Infusion 500ml', unit: 'Bottle', cost: 65.0 },
-  { id: 'item-005', code: 'VST-005', name: 'Paracetamol 500mg Tablets', unit: 'Pack', cost: 14.5 },
-  { id: 'item-006', code: 'VST-006', name: 'Amoxicillin 500mg Capsules', unit: 'Box', cost: 110.0 },
-  { id: 'item-007', code: 'VST-007', name: 'Digital Infrared Thermometer', unit: 'Unit', cost: 450.0 },
-  { id: 'item-008', code: 'VST-008', name: 'Blood Pressure Monitor Digital', unit: 'Unit', cost: 850.0 },
-  { id: 'item-009', code: 'VST-009', name: 'Hand Sanitizer Gel 500ml', unit: 'Bottle', cost: 45.0 },
-  { id: 'item-010', code: 'VST-010', name: 'Industrial Disinfectant 5L', unit: 'Canister', cost: 180.0 },
-];
-
 export default function ManagerReturnsPage() {
   const [reviews, setReviews] = useState<ReturnReviewRecord[]>([]);
+  const [liveItems, setLiveItems] = useState<Array<{ id: string; code: string; name: string; unit: string; batchNumber?: string }>>([]);
+  const [liveWarehouses, setLiveWarehouses] = useState<Array<{ id: string; name: string }>>([]);
+  const [assignedWarehouseId, setAssignedWarehouseId] = useState<string>('');
+  const [assignedWarehouseName, setAssignedWarehouseName] = useState<string>('Assigned Warehouse');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
   const [warehouseFilter, setWarehouseFilter] = useState('All');
@@ -64,11 +46,11 @@ export default function ManagerReturnsPage() {
   // Modal State for New Return
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalType, setModalType] = useState<ReturnReviewType>('Field Return');
-  const [modalWarehouse, setModalWarehouse] = useState(FIM_WAREHOUSES[0]);
-  const [modalOrigin, setModalOrigin] = useState('Field Site Alpha');
-  const [modalItemId, setModalItemId] = useState(FIM_ITEMS_CATALOG[0].id);
-  const [modalBatch, setModalBatch] = useState('LOT-GENERAL-2026');
-  const [modalQuantity, setModalQuantity] = useState(25);
+  const [modalWarehouseId, setModalWarehouseId] = useState('');
+  const [modalOrigin, setModalOrigin] = useState('Ward / Field Unit');
+  const [modalItemId, setModalItemId] = useState('');
+  const [modalBatch, setModalBatch] = useState('LOT-GENERAL');
+  const [modalQuantity, setModalQuantity] = useState(1);
   const [modalCondition, setModalCondition] = useState<ReturnCondition>('Intact / Sealed');
   const [modalReason, setModalReason] = useState('Unopened surplus returned after field deployment.');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -85,10 +67,42 @@ export default function ManagerReturnsPage() {
   const fetchReturns = async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/returns');
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        setReviews(json.data);
+      const [meRes, retRes, itemsRes, whRes] = await Promise.all([
+        fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/returns', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/items', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/warehouses', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+      ]);
+
+      let resolvedWhId = modalWarehouseId;
+      if (meRes?.authenticated) {
+        if (meRes.warehouseId) {
+          resolvedWhId = meRes.warehouseId;
+          setAssignedWarehouseId(meRes.warehouseId);
+          setModalWarehouseId(meRes.warehouseId);
+        }
+        if (meRes.warehouseName) {
+          setAssignedWarehouseName(meRes.warehouseName);
+        }
+      }
+
+      if (retRes?.success && Array.isArray(retRes.data)) {
+        setReviews(retRes.data);
+      }
+
+      if (itemsRes?.success && Array.isArray(itemsRes.data)) {
+        setLiveItems(itemsRes.data);
+        if (itemsRes.data.length > 0 && !modalItemId) {
+          setModalItemId(itemsRes.data[0].id);
+          setModalBatch(itemsRes.data[0].batchNumber || 'LOT-GENERAL');
+        }
+      }
+
+      if (whRes?.success && Array.isArray(whRes.data)) {
+        setLiveWarehouses(whRes.data);
+        if (whRes.data.length > 0 && !resolvedWhId) {
+          setModalWarehouseId(whRes.data[0].id);
+        }
       }
     } catch (e) {
       console.error('Failed to load returns & quarantine ledger:', e);
@@ -140,22 +154,30 @@ export default function ManagerReturnsPage() {
 
   const handleCreateReturn = async (e: React.FormEvent) => {
     e.preventDefault();
+    const selectedItem = liveItems.find((i) => i.id === modalItemId) || liveItems[0];
+    if (!selectedItem) {
+      showToast('No catalog items available to log a return.');
+      return;
+    }
+    const targetWhId = modalWarehouseId || assignedWarehouseId;
+    const targetWhName =
+      liveWarehouses.find((w) => w.id === targetWhId)?.name || assignedWarehouseName;
+
     setIsSubmitting(true);
     try {
-      const selectedItem = FIM_ITEMS_CATALOG.find((i) => i.id === modalItemId) || FIM_ITEMS_CATALOG[0];
       const res = await fetch('/api/returns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: modalType,
           origin: modalOrigin,
-          warehouseId: `wh-00${FIM_WAREHOUSES.indexOf(modalWarehouse) + 1}`,
-          warehouseName: modalWarehouse,
+          warehouseId: targetWhId,
+          warehouseName: targetWhName,
           itemId: selectedItem.id,
           itemCode: selectedItem.code,
           itemName: selectedItem.name,
           batchNumber: modalBatch,
-          quantity: Number(modalQuantity),
+          quantity: Math.max(1, Number(modalQuantity) || 1),
           unit: selectedItem.unit,
           condition: modalCondition,
           reason: modalReason,
@@ -187,8 +209,6 @@ export default function ManagerReturnsPage() {
       'Batch #',
       'Quantity',
       'Unit',
-      'Unit Cost (Rs)',
-      'Estimated Value (Rs)',
       'Condition',
       'Reason',
       'Status',
@@ -208,8 +228,6 @@ export default function ManagerReturnsPage() {
       r.batchNumber,
       r.quantity,
       r.unit,
-      r.unitCost,
-      r.estimatedValue,
       `"${r.condition}"`,
       `"${r.reason.replace(/"/g, '""')}"`,
       r.status,
@@ -246,14 +264,14 @@ export default function ManagerReturnsPage() {
     });
   }, [reviews, search, typeFilter, warehouseFilter, statusFilter]);
 
-  // Derived KPI Metrics
+  // Derived KPI Metrics (Real Units — no static mock cost multipliers)
   const pendingCount = reviews.filter((r) => r.status === 'Pending Manager Authorization').length;
-  const restockedValue = reviews
+  const restockedUnits = reviews
     .filter((r) => r.status === 'Restocked')
-    .reduce((acc, r) => acc + (r.estimatedValue || 0), 0);
-  const quarantineLossValue = reviews
+    .reduce((acc, r) => acc + (Number(r.quantity) || 0), 0);
+  const quarantinedUnits = reviews
     .filter((r) => r.status === 'Quarantined for Disposal')
-    .reduce((acc, r) => acc + (r.estimatedValue || 0), 0);
+    .reduce((acc, r) => acc + (Number(r.quantity) || 0), 0);
   const wardReturnsCount = reviews.filter((r) => r.type === 'Field Return' || r.type === 'Ward Return').length;
 
   return (
@@ -294,6 +312,27 @@ export default function ManagerReturnsPage() {
         </div>
 
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          <Link
+            href="/manager"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Dashboard</span>
+          </Link>
+          <Link
+            href="/manager/stock"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#008a90]" />
+            <span>Stock</span>
+          </Link>
+          <Link
+            href="/manager/approvals"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-amber-600" />
+            <span>Approvals</span>
+          </Link>
           <button
             onClick={() => setIsModalOpen(true)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#008a90] hover:bg-[#00747a] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
@@ -336,30 +375,30 @@ export default function ManagerReturnsPage() {
 
         <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span className="font-medium">Restocked Value Reclaimed</span>
+            <span className="font-medium">Units Restocked to Shelf</span>
             <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700">
               <Archive className="w-4 h-4" />
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-black text-emerald-700">
-              Rs. {restockedValue.toLocaleString()}
+              {restockedUnits.toLocaleString()}
             </span>
-            <span className="text-[11px] font-semibold text-emerald-600">Active Shelf</span>
+            <span className="text-[11px] font-semibold text-emerald-600">Units Restored</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Returned items safely restored to inventory</p>
+          <p className="text-[11px] text-slate-400 mt-1">Returned units safely added back to shelf stock</p>
         </div>
 
         <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span className="font-medium">Quarantined Loss Write-offs</span>
+            <span className="font-medium">Units Written Off / Quarantined</span>
             <span className="p-1.5 rounded-lg bg-rose-50 text-rose-700">
               <Trash2 className="w-4 h-4" />
             </span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
             <span className="text-2xl font-black text-rose-700">
-              Rs. {quarantineLossValue.toLocaleString()}
+              {quarantinedUnits.toLocaleString()}
             </span>
             <span className="text-[11px] font-semibold text-rose-600">Written Off</span>
           </div>
@@ -401,8 +440,8 @@ export default function ManagerReturnsPage() {
             className="text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 rounded-xl px-3 py-2 outline-none cursor-pointer"
           >
             <option value="All">All Facilities</option>
-            {FIM_WAREHOUSES.map((wh) => (
-              <option key={wh} value={wh}>{wh}</option>
+            {liveWarehouses.map((wh) => (
+              <option key={wh.id} value={wh.name}>{wh.name}</option>
             ))}
           </select>
 
@@ -444,7 +483,6 @@ export default function ManagerReturnsPage() {
                 <th className="py-3 px-4">Item SKU &amp; Description</th>
                 <th className="py-3 px-4 text-center">Batch / Condition</th>
                 <th className="py-3 px-4 text-right">Quantity</th>
-                <th className="py-3 px-4 text-right">Est. Valuation</th>
                 <th className="py-3 px-4">Operational Reason / Notes</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-center">Manager Disposition</th>
@@ -453,7 +491,7 @@ export default function ManagerReturnsPage() {
             <tbody className="divide-y divide-slate-100 font-sans">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={8} className="py-12 text-center text-slate-400">
                     <RotateCcw className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                     <p className="font-semibold text-slate-600">No return or quarantine records found.</p>
                     <p className="text-[11px] text-slate-400 mt-0.5">Try adjusting your search filters or record a new return voucher.</p>
@@ -503,10 +541,6 @@ export default function ManagerReturnsPage() {
                     </td>
                     <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-800 text-xs">
                       {item.quantity} <span className="text-[10px] font-normal text-slate-400">{item.unit}</span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono text-xs font-semibold text-slate-700">
-                      Rs. {item.estimatedValue.toLocaleString()}
-                      <div className="text-[9px] font-normal text-slate-400">@ Rs. {item.unitCost}/{item.unit}</div>
                     </td>
                     <td className="py-3.5 px-4 text-slate-600 max-w-xs text-[11px]">
                       <div className="font-medium line-clamp-2">{item.reason}</div>
@@ -699,12 +733,12 @@ export default function ManagerReturnsPage() {
                     Facility Depot:
                   </label>
                   <select
-                    value={modalWarehouse}
-                    onChange={(e) => setModalWarehouse(e.target.value)}
+                    value={modalWarehouseId}
+                    onChange={(e) => setModalWarehouseId(e.target.value)}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none font-medium cursor-pointer"
                   >
-                    {FIM_WAREHOUSES.map((wh) => (
-                      <option key={wh} value={wh}>{wh}</option>
+                    {liveWarehouses.map((wh) => (
+                      <option key={wh.id} value={wh.id}>{wh.name}</option>
                     ))}
                   </select>
                 </div>
@@ -716,7 +750,7 @@ export default function ManagerReturnsPage() {
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g. Field Site Alpha, Maintenance Workshop, Dock West..."
+                  placeholder="e.g. Ward, OT, Field Site..."
                   value={modalOrigin}
                   onChange={(e) => setModalOrigin(e.target.value)}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none"
@@ -730,10 +764,15 @@ export default function ManagerReturnsPage() {
                 </label>
                 <select
                   value={modalItemId}
-                  onChange={(e) => setModalItemId(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setModalItemId(nextId);
+                    const found = liveItems.find((i) => i.id === nextId);
+                    if (found?.batchNumber) setModalBatch(found.batchNumber);
+                  }}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl outline-none font-medium cursor-pointer"
                 >
-                  {FIM_ITEMS_CATALOG.map((item) => (
+                  {liveItems.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.code} — {item.name} ({item.unit})
                     </option>

@@ -340,6 +340,7 @@ export async function approveRequest(requestId: string, user: { id: string }) {
      FROM users reviewer
      WHERE (sr.id = $1 OR sr.request_number = $1)
        AND sr.status = 'Pending'::request_status
+       AND (sr.requested_by_id IS NULL OR sr.requested_by_id <> $2)
        AND reviewer.id = $2
        AND reviewer.status = 'active'::user_status
        AND reviewer.deleted_at IS NULL
@@ -372,6 +373,7 @@ export async function rejectRequest(requestId: string, user: { id: string }) {
      FROM users reviewer
      WHERE (sr.id = $1 OR sr.request_number = $1)
        AND sr.status = 'Pending'::request_status
+       AND (sr.requested_by_id IS NULL OR sr.requested_by_id <> $2)
        AND reviewer.id = $2
        AND reviewer.status = 'active'::user_status
        AND reviewer.deleted_at IS NULL

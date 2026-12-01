@@ -73,6 +73,18 @@ export async function PATCH(request: Request) {
     if (!scope.authenticated || !scope.user) {
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
     }
+    if (!scope.isAdmin && scope.user.role !== 'manager') {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: Only Warehouse Manager or Admin can update discrepancy status.' },
+        { status: 403 }
+      );
+    }
+    if (!scope.isAdmin && scope.isUnassigned) {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: No warehouse facility assigned.' },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json();
     const { id, status, notes } = body;
@@ -81,7 +93,21 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, message: 'Missing incident ID or status' }, { status: 400 });
     }
 
-    const result = await updateIncidentStatus(id, status, notes);
+    if (!scope.isAdmin && scope.warehouseId) {
+      const existing = await getIncidents(scope.warehouseId);
+      const belongs = existing.some((inc: any) => inc.id === id || inc.ticket_number === id);
+      if (!belongs) {
+        return NextResponse.json(
+          { success: false, message: 'Forbidden: Incident does not belong to your assigned warehouse.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const result = await updateIncidentStatus(id, status, notes, {
+      id: scope.user.id,
+      name: scope.user.name,
+    });
     return NextResponse.json({ ...result });
   } catch (err: any) {
     return NextResponse.json({ success: false, message: err.message }, { status: 400 });

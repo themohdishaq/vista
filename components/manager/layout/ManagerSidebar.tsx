@@ -71,6 +71,7 @@ const MANAGER_NAV_SECTIONS = [
     items: [
       { title: 'Inter-Location Transfers', href: '/manager/transfers', icon: ArrowLeftRight },
       { title: 'Kits & Packing Lists', href: '/manager/kits', icon: Boxes },
+      { title: 'Shipments & Pallets', href: '/manager/shipments', icon: Truck },
       { title: 'Shortages & Discrepancies', href: '/manager/discrepancies', icon: ShieldAlert},
     ],
   },

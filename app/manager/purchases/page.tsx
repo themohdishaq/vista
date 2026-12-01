@@ -7,8 +7,24 @@
  * Real-time connection to /api/staff/local-purchases. Zero static mock arrays.
  */
 
-import React, { useState, useEffect } from 'react';
-import { Receipt, CheckCircle2, Download, Search, RefreshCw, Building2 } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
+import {
+  Receipt,
+  CheckCircle2,
+  Download,
+  Search,
+  RefreshCw,
+  Building2,
+  Plus,
+  X,
+  AlertTriangle,
+  ArrowLeft,
+  Layers,
+  ClipboardCheck,
+  Truck,
+  XCircle,
+} from 'lucide-react';
 
 interface LocalPurchase {
   id: string;
@@ -22,16 +38,30 @@ interface LocalPurchase {
   payment_mode: string;
   reason: string;
   recorded_by_name: string;
+  approved_by_name?: string | null;
   status: 'Pending' | 'Approved' | 'Delivered' | 'Rejected';
   created_at: string;
 }
 
 export default function ManagerPurchasesPage() {
   const [purchases, setPurchases] = useState<LocalPurchase[]>([]);
+  const [assignedWarehouseName, setAssignedWarehouseName] = useState('');
+  const [isUnassigned, setIsUnassigned] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  // New Local Purchase modal state
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [vendorName, setVendorName] = useState('');
+  const [itemDescription, setItemDescription] = useState('');
+  const [quantity, setQuantity] = useState(1);
+  const [unit, setUnit] = useState('Box');
+  const [amount, setAmount] = useState(0);
+  const [paymentMode, setPaymentMode] = useState('Petty Cash');
+  const [reason, setReason] = useState('Emergency local replenishment');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -41,10 +71,16 @@ export default function ManagerPurchasesPage() {
   const fetchPurchases = async () => {
     try {
       setIsLoading(true);
-      const res = await fetch('/api/staff/local-purchases');
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        setPurchases(json.data);
+      const [meRes, purRes] = await Promise.all([
+        fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/staff/local-purchases', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+      ]);
+      if (meRes?.authenticated) {
+        if (meRes.warehouseName) setAssignedWarehouseName(meRes.warehouseName);
+        setIsUnassigned(Boolean(meRes.isUnassigned));
+      }
+      if (purRes?.success && Array.isArray(purRes.data)) {
+        setPurchases(purRes.data);
       }
     } catch (e) {
       console.error('Failed to load local purchases:', e);
@@ -57,20 +93,68 @@ export default function ManagerPurchasesPage() {
     fetchPurchases();
   }, []);
 
-  const handleApprove = async (id: string, invoiceNo: string) => {
+  const handleStatusUpdate = async (
+    id: string,
+    invoiceNo: string,
+    status: 'Approved' | 'Delivered' | 'Rejected'
+  ) => {
     try {
-      await fetch('/api/staff/local-purchases', {
+      const res = await fetch('/api/staff/local-purchases', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status: 'Approved' }),
+        body: JSON.stringify({ id, status }),
       });
-      setPurchases((prev) =>
-        prev.map((p) => (p.id === id ? { ...p, status: 'Approved' } : p))
-      );
-      showToast(`Authorized local purchase invoice [${invoiceNo}]!`);
-      fetchPurchases();
+      const json = await res.json();
+      if (res.ok && json.success) {
+        showToast(
+          status === 'Approved'
+            ? `Authorized local purchase [${invoiceNo}].`
+            : status === 'Delivered'
+            ? `Marked [${invoiceNo}] as Delivered.`
+            : `Rejected local purchase [${invoiceNo}].`
+        );
+        await fetchPurchases();
+      } else {
+        showToast(json.message || 'Failed to update purchase status.');
+      }
     } catch {
-      showToast('Failed to record purchase approval.');
+      showToast('Failed to update purchase status.');
+    }
+  };
+
+  const handleCreatePurchase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setIsSubmitting(true);
+      const res = await fetch('/api/staff/local-purchases', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vendorName,
+          itemDescription,
+          quantity: Math.max(1, Number(quantity) || 1),
+          unit,
+          amount: Math.max(0, Number(amount) || 0),
+          paymentMode,
+          reason,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        showToast(`Logged local purchase [${json.invoiceNumber || 'LOC'}].`);
+        setIsModalOpen(false);
+        setVendorName('');
+        setItemDescription('');
+        setQuantity(1);
+        setAmount(0);
+        await fetchPurchases();
+      } else {
+        showToast(json.message || 'Failed to log local purchase.');
+      }
+    } catch {
+      showToast('Network error logging local purchase.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -99,15 +183,24 @@ export default function ManagerPurchasesPage() {
     showToast('Exported local purchase ledger.');
   };
 
-  const filtered = purchases.filter((p) => {
-    const matchStatus = statusFilter === 'All' || p.status === statusFilter;
-    const matchSearch =
-      p.invoice_number.toLowerCase().includes(search.toLowerCase()) ||
-      p.vendor_name.toLowerCase().includes(search.toLowerCase()) ||
-      p.item_description.toLowerCase().includes(search.toLowerCase()) ||
-      p.recorded_by_name.toLowerCase().includes(search.toLowerCase());
-    return matchStatus && matchSearch;
-  });
+  const filtered = useMemo(() => {
+    return purchases.filter((p) => {
+      const matchStatus = statusFilter === 'All' || p.status === statusFilter;
+      const q = search.toLowerCase();
+      const matchSearch =
+        p.invoice_number.toLowerCase().includes(q) ||
+        p.vendor_name.toLowerCase().includes(q) ||
+        p.item_description.toLowerCase().includes(q) ||
+        p.recorded_by_name.toLowerCase().includes(q);
+      return matchStatus && matchSearch;
+    });
+  }, [purchases, statusFilter, search]);
+
+  const pendingCount = purchases.filter((p) => p.status === 'Pending').length;
+  const approvedCount = purchases.filter((p) => p.status === 'Approved' || p.status === 'Delivered').length;
+  const totalSpend = purchases
+    .filter((p) => p.status !== 'Rejected')
+    .reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
 
   return (
     <div className="space-y-6 pb-12">
@@ -125,30 +218,97 @@ export default function ManagerPurchasesPage() {
             <Receipt className="w-5 h-5 stroke-[2.5]" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-              Local Purchases &amp; Emergency Direct Buys
-            </h1>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                Local Purchases &amp; Emergency Direct Buys
+              </h1>
+              {assignedWarehouseName && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#008a90] bg-teal-50 px-2.5 py-0.5 rounded-full border border-teal-200">
+                  <Building2 className="w-3 h-3" />
+                  {assignedWarehouseName}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500">
               Manager authorization for emergency spot orders and local field requisitions
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Link
+            href="/manager"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Dashboard</span>
+          </Link>
+          <Link
+            href="/manager/stock"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <Layers className="w-3.5 h-3.5 text-[#008a90]" />
+            <span>Stock</span>
+          </Link>
+          <Link
+            href="/manager/approvals"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-amber-600" />
+            <span>Approvals</span>
+          </Link>
           <button
+            type="button"
             onClick={fetchPurchases}
-            className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors"
+            className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors cursor-pointer"
             title="Refresh"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#008a90]' : ''}`} />
           </button>
           <button
+            type="button"
             onClick={handleExportCSV}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#008a90] hover:bg-[#00747a] text-white text-xs font-bold shadow-xs transition-colors"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export Ledger</span>
+            <Download className="w-3.5 h-3.5 text-[#008a90]" />
+            <span>Export</span>
           </button>
+          <button
+            type="button"
+            disabled={isUnassigned}
+            onClick={() => setIsModalOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#008a90] hover:bg-[#00747a] disabled:opacity-50 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Log Purchase</span>
+          </button>
+        </div>
+      </div>
+
+      {isUnassigned && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+          <span>Your manager account is not assigned to a warehouse facility yet. Contact an Administrator to assign a warehouse.</span>
+        </div>
+      )}
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="rounded-2xl bg-white p-4 border border-slate-200/90 shadow-xs">
+          <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Total Requisitions</p>
+          <p className="text-2xl font-black text-[#0a2540] mt-1 font-mono">{purchases.length}</p>
+        </div>
+        <div className="rounded-2xl bg-white p-4 border border-slate-200/90 shadow-xs">
+          <p className="text-[11px] font-semibold text-amber-600 uppercase tracking-wider">Pending Approval</p>
+          <p className="text-2xl font-black text-amber-700 mt-1 font-mono">{pendingCount}</p>
+        </div>
+        <div className="rounded-2xl bg-white p-4 border border-slate-200/90 shadow-xs">
+          <p className="text-[11px] font-semibold text-emerald-600 uppercase tracking-wider">Approved / Delivered</p>
+          <p className="text-2xl font-black text-emerald-700 mt-1 font-mono">{approvedCount}</p>
+        </div>
+        <div className="rounded-2xl bg-white p-4 border border-slate-200/90 shadow-xs">
+          <p className="text-[11px] font-semibold text-[#008a90] uppercase tracking-wider">Authorized Spend</p>
+          <p className="text-2xl font-black text-[#008a90] mt-1 font-mono">${totalSpend.toLocaleString()}</p>
         </div>
       </div>
 
@@ -175,6 +335,7 @@ export default function ManagerPurchasesPage() {
             <option value="Pending">Pending Approval</option>
             <option value="Approved">Approved</option>
             <option value="Delivered">Delivered</option>
+            <option value="Rejected">Rejected</option>
           </select>
         </div>
       </div>
@@ -223,19 +384,44 @@ export default function ManagerPurchasesPage() {
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : p.status === 'Delivered'
                             ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : p.status === 'Rejected'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
                             : 'bg-amber-50 text-amber-800 border-amber-200'
                         }`}
                       >
                         ● {p.status}
                       </span>
+                      {p.approved_by_name && (
+                        <div className="text-[10px] text-slate-400 mt-0.5">By: {p.approved_by_name}</div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right">
                       {p.status === 'Pending' ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleStatusUpdate(p.id, p.invoice_number, 'Approved')}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
+                          >
+                            Authorize
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStatusUpdate(p.id, p.invoice_number, 'Rejected')}
+                            className="px-2 py-1 rounded-lg border border-rose-200 hover:bg-rose-50 text-rose-600 font-semibold text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <XCircle className="w-3 h-3" />
+                            <span>Reject</span>
+                          </button>
+                        </div>
+                      ) : p.status === 'Approved' ? (
                         <button
-                          onClick={() => handleApprove(p.id, p.invoice_number)}
-                          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
+                          type="button"
+                          onClick={() => handleStatusUpdate(p.id, p.invoice_number, 'Delivered')}
+                          className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer inline-flex items-center gap-1"
                         >
-                          Authorize
+                          <Truck className="w-3 h-3" />
+                          <span>Mark Delivered</span>
                         </button>
                       ) : (
                         <span className="text-slate-400 font-medium text-xs">Closed</span>
@@ -248,6 +434,124 @@ export default function ManagerPurchasesPage() {
           </table>
         </div>
       </div>
+
+      {/* New Local Purchase Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-[#008a90]" />
+                <h3 className="font-bold text-base text-[#0a2540]">Log Local Emergency Purchase</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreatePurchase} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Vendor / Supplier Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={vendorName}
+                  onChange={(e) => setVendorName(e.target.value)}
+                  placeholder="e.g. Kathmandu MedSupply Pvt Ltd"
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 outline-none focus:border-[#008a90]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Item Description *</label>
+                <input
+                  type="text"
+                  required
+                  value={itemDescription}
+                  onChange={(e) => setItemDescription(e.target.value)}
+                  placeholder="e.g. Sterile IV Cannula 20G"
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 outline-none focus:border-[#008a90]"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Qty *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={quantity}
+                    onChange={(e) => setQuantity(Number(e.target.value))}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 font-mono outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Unit</label>
+                  <input
+                    type="text"
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Amount ($) *</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    required
+                    value={amount}
+                    onChange={(e) => setAmount(Number(e.target.value))}
+                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 font-mono outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Payment Mode</label>
+                <select
+                  value={paymentMode}
+                  onChange={(e) => setPaymentMode(e.target.value)}
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 outline-none"
+                >
+                  <option value="Petty Cash">Petty Cash</option>
+                  <option value="Corporate Card">Corporate Card</option>
+                  <option value="Invoice / Credit">Invoice / Credit</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Justification / Reason *</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-4 py-2 rounded-xl bg-[#008a90] hover:bg-[#00747a] text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Saving...' : 'Log Purchase'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

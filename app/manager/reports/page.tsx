@@ -3,52 +3,44 @@
 
 /**
  * @file app/manager/reports/page.tsx
- * @description Dedicated Operational Reports & Audits View for VISTA Inventory Manager.
- * Fulfills Responsibility 9: "Generate operational and inventory reports."
- * Live dynamic compilation from /api/reports. Zero static seed files.
+ * @description Operational & Inventory Reporting for VISTA Warehouse Manager.
+ * Scoped strictly to the manager's assigned warehouse.
+ * Compiles live stock, discrepancy, and return summaries and submits reports to Super Admin.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import {
   FileText,
-  Calendar,
   Building2,
   Download,
   RefreshCw,
-  Plus,
-  Play,
-  Clock,
   CheckCircle2,
+  AlertTriangle,
+  ArrowLeft,
+  Layers,
+  ClipboardCheck,
+  Search,
+  Send,
+  Package,
+  ShieldAlert,
 } from 'lucide-react';
-
-import { ManagerReportsStatGrid } from '@/components/manager/reports/ManagerReportsStatGrid';
-import { OperationalAuditCharts } from '@/components/manager/reports/OperationalAuditCharts';
-import { ReportTemplatesGrid } from '@/components/manager/reports/ReportTemplatesGrid';
-import { ManagerReportsTable } from '@/components/manager/reports/ManagerReportsTable';
-import { GenerateReportModal } from '@/components/manager/reports/GenerateReportModal';
-import { ScheduleDigestModal } from '@/components/manager/reports/ScheduleDigestModal';
-
-import {
-  ManagerGeneratedReport,
-  ManagerScheduledAudit,
-  ManagerReportTemplate,
-} from '@/types/manager';
+import { ManagerGeneratedReport } from '@/types/manager';
 
 export default function ManagerReportsPage() {
   const [reports, setReports] = useState<ManagerGeneratedReport[]>([]);
-  const [scheduledAudits, setScheduledAudits] = useState<ManagerScheduledAudit[]>([]);
   const [selectedFacility, setSelectedFacility] = useState('Assigned Warehouse');
-  const [dateRange, setDateRange] = useState('Current Month (November 2026)');
+  const [isUnassigned, setIsUnassigned] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSubmittingToAdmin, setIsSubmittingToAdmin] = useState(false);
-
-  // Modals state
-  const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
-  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
-  const [activeTemplate, setActiveTemplate] = useState<ManagerReportTemplate | null>(null);
-
-  // Toast notification
+  const [search, setSearch] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Live warehouse metrics
+  const [totalSkus, setTotalSkus] = useState(0);
+  const [totalUnits, setTotalUnits] = useState(0);
+  const [lowStockCount, setLowStockCount] = useState(0);
+  const [openDiscrepancies, setOpenDiscrepancies] = useState(0);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -58,48 +50,60 @@ export default function ManagerReportsPage() {
   const fetchReportsData = async () => {
     try {
       setIsLoading(true);
-      const [meRes, res] = await Promise.all([
-        fetch('/api/auth/me').then((r) => r.json()).catch(() => ({})),
-        fetch('/api/reports?dateRange=30D', { cache: 'no-store' }),
+      const [meRes, repRes, stockRes, incRes] = await Promise.all([
+        fetch('/api/auth/me', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/reports?dateRange=30D', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/stock', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
+        fetch('/api/staff/incidents', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({})),
       ]);
-      const facilityName = meRes?.warehouseName || selectedFacility;
+
+      const facilityName = meRes?.warehouseName || 'Assigned Warehouse';
       if (meRes?.warehouseName) {
         setSelectedFacility(meRes.warehouseName);
       }
-      const json = await res.json();
+      setIsUnassigned(Boolean(meRes?.isUnassigned));
 
-      if (json.success && json.data) {
-        // Map generated reports from live backend
-        const mappedReports: ManagerGeneratedReport[] = (json.data.generatedReports || []).map((r: any, idx: number) => ({
-          id: r.id || `rep-${idx}`,
-          reportCode: `AUD-2026-${String(idx + 101).padStart(3, '0')}`,
-          name: r.name,
-          category: r.category || 'Operational Audit',
-          facility: facilityName,
-          generatedAt: r.generatedOn || 'Recently',
-          generatedBy: r.generatedBy || 'Inventory Manager',
-          format: r.format || 'CSV',
-          recordCount: 248,
-          status: 'Completed',
-          downloadUrl: '#',
-        }));
+      if (stockRes?.success && Array.isArray(stockRes.data)) {
+        setTotalSkus(stockRes.data.length);
+        setTotalUnits(
+          stockRes.data.reduce((sum: number, s: any) => sum + (Number(s.available) || 0), 0)
+        );
+        setLowStockCount(
+          stockRes.data.filter(
+            (s: any) => s.status === 'Low Stock' || s.status === 'Out of Stock' || Number(s.available) <= 10
+          ).length
+        );
+      }
 
-        // Map scheduled audits
-        const mappedSchedules: ManagerScheduledAudit[] = (json.data.scheduledReports || []).map((s: any, idx: number) => ({
-          id: s.id || `sch-${idx}`,
-          auditName: s.name,
-          schedule: `${s.frequency || 'Daily'} at 06:00 AM`,
-          facility: selectedFacility,
-          recipients: s.recipients || 'inventory.manager@vista.org',
-          status: s.status === 'Active' ? 'Active' : 'Paused',
-          nextRun: s.nextRun || 'Tomorrow 06:00 AM',
-        }));
+      if (incRes?.success && Array.isArray(incRes.data)) {
+        setOpenDiscrepancies(
+          incRes.data.filter(
+            (i: any) => i.status !== 'Resolved' && i.status !== 'Resolved - Written Off'
+          ).length
+        );
+      }
 
+      if (repRes?.success && repRes?.data) {
+        const mappedReports: ManagerGeneratedReport[] = (repRes.data.generatedReports || []).map(
+          (r: any, idx: number) => ({
+            id: r.id || `rep-${idx}`,
+            reportCode: `RPT-${new Date().getFullYear()}-${String(idx + 1).padStart(3, '0')}`,
+            name: r.name,
+            category: r.category || 'Inventory & Operations',
+            facility: r.warehouse || facilityName,
+            generatedAt: r.generatedOn || 'Recently',
+            generatedBy: r.generatedBy || 'Inventory Manager',
+            format: r.format || 'CSV',
+            recordCount: Number(r.recordCount) || 0,
+            status: 'Completed',
+            downloadUrl: '#',
+          })
+        );
         setReports(mappedReports);
-        setScheduledAudits(mappedSchedules);
       }
     } catch (e) {
       console.error('Failed to load manager reports:', e);
+      showToast('Error loading warehouse reports.');
     } finally {
       setIsLoading(false);
     }
@@ -107,79 +111,40 @@ export default function ManagerReportsPage() {
 
   useEffect(() => {
     fetchReportsData();
-  }, [selectedFacility]);
+  }, []);
 
-  const handleRunTemplate = (template: ManagerReportTemplate) => {
-    setActiveTemplate(template);
-    setIsGenerateModalOpen(true);
-  };
-
-  const handleAddReport = async (newReport: ManagerGeneratedReport) => {
+  const handleDownloadReport = async (report: ManagerGeneratedReport) => {
     try {
-      await fetch('/api/reports', {
+      const res = await fetch('/api/reports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'generate',
-          name: newReport.name,
-          category: newReport.category,
-          format: newReport.format,
+          reportType: report.name,
+          category: report.category,
+          warehouse: selectedFacility,
+          dateRange: 'Last 30 Days',
+          format: 'CSV',
         }),
       });
-      setReports((prev) => [newReport, ...prev]);
-      showToast(`Compiled report ${newReport.reportCode}: ${newReport.name}`);
-      fetchReportsData();
+      const json = await res.json();
+      if (res.ok && json.success && json.content) {
+        const blob = new Blob([json.content], { type: json.mimeType || 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', json.fileName || `${report.reportCode}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToast(`Downloaded ${json.fileName || report.reportCode}.`);
+      } else {
+        showToast(json.message || 'Failed to generate CSV download.');
+      }
     } catch {
-      setReports((prev) => [newReport, ...prev]);
-      showToast(`Generated report ${newReport.reportCode}`);
+      showToast('Network error downloading report.');
     }
-  };
-
-  const handleAddSchedule = async (newSchedule: ManagerScheduledAudit) => {
-    try {
-      await fetch('/api/reports', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'schedule',
-          name: newSchedule.auditName,
-          category: 'Operational',
-          frequency: 'Daily',
-          recipients: newSchedule.recipients,
-        }),
-      });
-      setScheduledAudits((prev) => [newSchedule, ...prev]);
-      showToast(`Scheduled recurring floor digest "${newSchedule.auditName}".`);
-      fetchReportsData();
-    } catch {
-      setScheduledAudits((prev) => [newSchedule, ...prev]);
-      showToast(`Scheduled digest locally.`);
-    }
-  };
-
-  const handleToggleSchedule = (auditId: string) => {
-    setScheduledAudits((prev) =>
-      prev.map((a) =>
-        a.id === auditId
-          ? { ...a, status: a.status === 'Active' ? 'Paused' : 'Active' }
-          : a
-      )
-    );
-    showToast('Updated audit schedule status.');
-  };
-
-  // Real client-side text/CSV download
-  const handleDownloadReport = (report: ManagerGeneratedReport) => {
-    const csvContent = `Report Code,${report.reportCode}\nReport Name,${report.name}\nFacility,${report.facility}\nGenerated By,${report.generatedBy}\nGenerated Date,${report.generatedAt}\nStatus,${report.status}\n\nItem SKU,Item Description,Bin Location,Available Qty,Unit,Batch Lot,Expiry Date,Status\nVST-001,Surgical Mask 3-Ply,A-01-02,1420,Box,LOT-2024-001,May 14 2025,Optimal\nVST-002,Nitrile Medical Gloves,B-03-01,320,Box,LOT-2024-042,May 18 2025,Critical\nVST-003,Elastic Bandage,A-02-04,850,Box,LOT-2024-089,May 21 2025,Optimal\nVST-006,Amoxicillin 500mg,C-01-01,240,Box,LOT-2024-112,May 28 2025,Low Stock\n`;
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `${report.reportCode}_${report.name.replace(/\s+/g, '_')}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast(`Downloaded ${report.reportCode}.csv`);
   };
 
   const handleSubmitReportToAdmin = async () => {
@@ -198,7 +163,7 @@ export default function ManagerReportsPage() {
         }),
       });
       const json = await res.json();
-      if (json.success) {
+      if (res.ok && json.success) {
         showToast(json.message || `Warehouse report submitted to Super Admin.`);
         await fetchReportsData();
       } else {
@@ -211,9 +176,20 @@ export default function ManagerReportsPage() {
     }
   };
 
+  const filteredReports = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return reports;
+    return reports.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.reportCode.toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q) ||
+        r.facility.toLowerCase().includes(q)
+    );
+  }, [reports, search]);
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
-      {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-2xl bg-[#0a2540] px-5 py-3.5 text-xs text-white shadow-2xl border border-slate-700 animate-in slide-in-from-bottom-5">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -228,60 +204,50 @@ export default function ManagerReportsPage() {
         </div>
       )}
 
-      {/* ================= PAGE HEADER ================= */}
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-white p-6 border border-slate-200/90 shadow-xs">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="font-mono text-xs font-bold text-[#008a90] bg-teal-50 px-2 py-0.5 rounded border border-teal-200/80">
-              OPERATIONAL REPORTING
+              WAREHOUSE REPORTING
             </span>
-            <span className="text-slate-300">•</span>
-            <div className="flex items-center gap-1.5 text-xs text-slate-500">
-              <Building2 className="w-3.5 h-3.5 text-slate-400" />
-              <span>Assigned Facility Scope</span>
-            </div>
+            {selectedFacility && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#008a90] bg-teal-50 px-2.5 py-0.5 rounded-full border border-teal-200">
+                <Building2 className="w-3 h-3" />
+                {selectedFacility}
+              </span>
+            )}
           </div>
           <h1 className="font-sans text-2xl font-black tracking-tight text-[#0a2540] mt-1">
-            Operational &amp; Floor Inventory Reports
+            Warehouse Inventory &amp; Operations Reports
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Audit physical inventory balances, monitor shift reconciliation accuracy, investigate discrepancies and export compliance manifests.
+            Compile live warehouse stock, low-stock, and discrepancy summaries and submit reports to Admin.
           </p>
         </div>
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={handleSubmitReportToAdmin}
-            disabled={isSubmittingToAdmin}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#008a90]/30 bg-teal-50 hover:bg-teal-100 px-3.5 py-2 text-xs font-bold text-[#008a90] transition-colors cursor-pointer disabled:opacity-60"
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <Link
+            href="/manager"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
           >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            <span>{isSubmittingToAdmin ? 'Submitting...' : 'Submit Report to Admin'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTemplate(null);
-              setIsGenerateModalOpen(true);
-            }}
-            className="px-4 py-2.5 rounded-xl bg-[#008a90] hover:bg-[#00747a] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Dashboard</span>
+          </Link>
+          <Link
+            href="/manager/stock"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
           >
-            <Play className="w-3.5 h-3.5 fill-white" />
-            <span>Run New Audit</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsScheduleModalOpen(true)}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+            <Layers className="w-3.5 h-3.5 text-[#008a90]" />
+            <span>Stock</span>
+          </Link>
+          <Link
+            href="/manager/approvals"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors"
           >
-            <Calendar className="w-3.5 h-3.5 text-slate-500" />
-            <span>Schedule Digest</span>
-          </button>
-
+            <ClipboardCheck className="w-3.5 h-3.5 text-amber-600" />
+            <span>Approvals</span>
+          </Link>
           <button
             type="button"
             onClick={fetchReportsData}
@@ -290,52 +256,147 @@ export default function ManagerReportsPage() {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-[#008a90]' : ''}`} />
           </button>
-
           <button
             type="button"
-            onClick={() => {
-              if (reports.length > 0) handleDownloadReport(reports[0]);
-              else showToast('No reports available to export.');
-            }}
-            className="px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-            title="Export latest report"
+            onClick={handleSubmitReportToAdmin}
+            disabled={isSubmittingToAdmin || isUnassigned}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#008a90] hover:bg-[#00747a] disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
           >
-            <Download className="w-4 h-4 text-slate-500" />
-            <span className="hidden md:inline">Export</span>
+            <Send className="h-3.5 w-3.5" />
+            <span>{isSubmittingToAdmin ? 'Submitting...' : 'Submit Report to Admin'}</span>
           </button>
         </div>
       </div>
 
-      {/* Row 1: KPI Stats Grid */}
-      <ManagerReportsStatGrid />
+      {isUnassigned && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+          <span>Your manager account is not assigned to a warehouse facility yet. Contact an Administrator to assign a warehouse.</span>
+        </div>
+      )}
 
-      {/* Row 2: Operational Charts */}
-      <OperationalAuditCharts />
+      {/* Live Warehouse KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Active SKUs in Facility</span>
+            <Package className="w-4 h-4 text-[#008a90]" />
+          </div>
+          <div className="text-2xl font-black text-[#0a2540] mt-2 font-mono">{totalSkus}</div>
+          <p className="text-[11px] text-slate-400 mt-1">{totalUnits.toLocaleString()} total available units</p>
+        </div>
 
-      {/* Row 3: Report Templates */}
-      <ReportTemplatesGrid onRunTemplate={handleRunTemplate} />
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Low / Out-of-Stock Alerts</span>
+            <AlertTriangle className="w-4 h-4 text-amber-600" />
+          </div>
+          <div className="text-2xl font-black text-amber-700 mt-2 font-mono">{lowStockCount}</div>
+          <p className="text-[11px] text-slate-400 mt-1">Items requiring replenishment</p>
+        </div>
 
-      {/* Row 4: Reports & Scheduled Floor Audits Table */}
-      <ManagerReportsTable
-        reports={reports}
-        scheduledAudits={scheduledAudits}
-        onDownloadReport={handleDownloadReport}
-        onToggleSchedule={handleToggleSchedule}
-      />
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Open Discrepancies</span>
+            <ShieldAlert className="w-4 h-4 text-rose-600" />
+          </div>
+          <div className="text-2xl font-black text-rose-700 mt-2 font-mono">{openDiscrepancies}</div>
+          <p className="text-[11px] text-slate-400 mt-1">Pending manager reconciliation</p>
+        </div>
 
-      {/* Modals */}
-      <GenerateReportModal
-        isOpen={isGenerateModalOpen}
-        onClose={() => setIsGenerateModalOpen(false)}
-        initialTemplate={activeTemplate}
-        onGenerate={handleAddReport}
-      />
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500">Compiled Reports</span>
+            <FileText className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="text-2xl font-black text-emerald-700 mt-2 font-mono">{reports.length}</div>
+          <p className="text-[11px] text-slate-400 mt-1">Available for CSV download</p>
+        </div>
+      </div>
 
-      <ScheduleDigestModal
-        isOpen={isScheduleModalOpen}
-        onClose={() => setIsScheduleModalOpen(false)}
-        onAddSchedule={handleAddSchedule}
-      />
+      {/* Reports Table */}
+      <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
+        <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-[#0a2540]">
+              Generated &amp; Submitted Reports ({filteredReports.length})
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              Click Download CSV to export live warehouse data for any compiled report.
+            </p>
+          </div>
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search report name or code..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 placeholder:text-slate-400 focus:outline-hidden focus:border-[#008a90] w-64"
+            />
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-50/80 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                <th className="py-3 px-4">Report Code &amp; Name</th>
+                <th className="py-3 px-4">Category</th>
+                <th className="py-3 px-4">Assigned Facility</th>
+                <th className="py-3 px-4">Generated By</th>
+                <th className="py-3 px-4">Generated Date</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4 text-right">Download</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredReports.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                    No reports compiled yet. Click &ldquo;Submit Report to Admin&rdquo; to generate a live warehouse summary.
+                  </td>
+                </tr>
+              ) : (
+                filteredReports.map((r) => (
+                  <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3.5 px-4">
+                      <span className="font-mono text-[11px] font-bold text-[#008a90] block">
+                        {r.reportCode}
+                      </span>
+                      <span className="font-bold text-slate-900">{r.name}</span>
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700">
+                        {r.category}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 font-medium text-slate-700">{r.facility}</td>
+                    <td className="py-3.5 px-4 text-slate-600">{r.generatedBy}</td>
+                    <td className="py-3.5 px-4 text-slate-500 text-[11px]">{r.generatedAt}</td>
+                    <td className="py-3.5 px-4">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <CheckCircle2 className="w-3 h-3" />
+                        {r.status}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadReport(r)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-[11px] font-bold text-slate-700 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#008a90]" />
+                        <span>CSV</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

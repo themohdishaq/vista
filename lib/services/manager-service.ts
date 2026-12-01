@@ -184,6 +184,8 @@ export async function getManagerDashboardData(facility?: string): Promise<Manage
     });
 
   const criticalBatchesCount = expiringBatches.filter((b) => b.status === 'Critical' || b.status === 'Warning').length;
+  const expiredBatchesCount = expiringBatches.filter((b) => (b.daysRemaining ?? 1) <= 0).length;
+  const notDeployableKitsCount = kits.filter((k: any) => k.deployableStatus === 'Not Deployable').length;
 
   // 4. Discrepancies Formatting
   const formattedDiscrepancies: DiscrepancyRecord[] = incidents.map((inc: any) => ({
@@ -230,11 +232,11 @@ export async function getManagerDashboardData(facility?: string): Promise<Manage
     },
     expiringBatches: {
       value: `${expiringBatches.length} Lots`,
-      label: 'Expiring (< 60 Days)',
-      change: `${criticalBatchesCount} Critical`,
-      isPositive: criticalBatchesCount === 0,
-      alertCount: criticalBatchesCount,
-      alertText: `$${Math.round(expiringBatches.reduce((s, b) => s + (b.estimatedValue || 0), 0)).toLocaleString()} at Risk`,
+      label: 'Expiring (< 90 Days)',
+      change: `${expiredBatchesCount} Expired • ${criticalBatchesCount} Critical`,
+      isPositive: criticalBatchesCount === 0 && expiredBatchesCount === 0,
+      alertCount: criticalBatchesCount + expiredBatchesCount,
+      alertText: `${notDeployableKitsCount} Kits Not Deployable`,
       sparkline: [30, 29, 28, 27, 26, 25, 24.5, expiringBatches.length],
       color: '#e11d48',
     },

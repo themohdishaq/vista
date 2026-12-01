@@ -19,19 +19,24 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import {
   CheckCircle2,
   RefreshCw,
   Building2,
+  ClipboardCheck,
+  Layers,
+  Calendar,
+  Boxes,
+  Plane,
+  ShieldAlert,
+  Users,
+  BarChart3,
+  ArrowRight,
 } from 'lucide-react';
 
 import { ManagerStatGrid } from '@/components/manager/dashboard/ManagerStatGrid';
-import { PendingApprovalsQueue } from '@/components/manager/dashboard/PendingApprovalsQueue';
 import { WarehouseLocationHealth } from '@/components/manager/dashboard/WarehouseLocationHealth';
-import { BatchExpiryMonitor } from '@/components/manager/dashboard/BatchExpiryMonitor';
-import { KitPackingSupervisionCard } from '@/components/manager/dashboard/KitPackingSupervisionCard';
-import { DiscrepancyShortageTable } from '@/components/manager/dashboard/DiscrepancyShortageTable';
-import { StaffSupervisionCard } from '@/components/manager/dashboard/StaffSupervisionCard';
 
 import { ReviewApprovalModal } from '@/components/manager/dashboard/ReviewApprovalModal';
 import { BatchReallocationModal } from '@/components/manager/dashboard/BatchReallocationModal';
@@ -350,73 +355,118 @@ export default function ManagerDashboard() {
         onFilterDiscrepancies={() => setIsDiscrepancyModalOpen(true)}
       />
 
-      {/* Row 2: Approvals Center (8 cols) & Warehouse Location Balances (4 cols) */}
+      {/* Row 2: Warehouse Location Health + Interactive Quick Operations */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-8">
-          <PendingApprovalsQueue
-            approvals={approvals}
-            onApprove={handleApprove}
-            onReject={handleReject}
-            onReview={(item) => setReviewItem(item)}
-          />
-        </div>
-        <div className="lg:col-span-4">
+        <div className="lg:col-span-6">
           <WarehouseLocationHealth
             locations={locationHealth}
-            onViewLocationDetails={(zone) => showToast(`Opening ${zone} telemetry...`)}
+            onViewLocationDetails={(zone) => showToast(`Inspecting ${zone} stock telemetry...`)}
           />
         </div>
-      </div>
 
-      {/* Row 3: 4 Key Responsibilities Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {/* Responsibility 5: Monitor batch numbers and expiry dates */}
-        <BatchExpiryMonitor
-          batches={expiringBatches}
-          onReallocateBatch={(b) => setReallocatingBatch(b)}
-          onViewAllExpiring={() => {
-            const first = expiringBatches[0];
-            if (first) setReallocatingBatch(first);
-          }}
-        />
+        <div className="lg:col-span-6 rounded-2xl bg-white border border-slate-200/90 shadow-xs p-5 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#0a2540]">
+                Warehouse Quick Operations
+              </h3>
+              <p className="text-xs text-slate-500">
+                Direct shortcuts to approvals, stock, kits, shipments, and reporting.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsReportModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#008a90] hover:bg-[#00747a] px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>Quick Report</span>
+            </button>
+          </div>
 
-        {/* Responsibility 6: Manage kits, sub-kits, boxes and packing lists */}
-        <KitPackingSupervisionCard
-          kits={kits}
-          onViewPackingDetails={(k) =>
-            showToast(`Opening packing checklist for ${k.kitName}...`)
-          }
-        />
-
-        {/* Responsibility 8: Identify shortages, damaged stock and discrepancies */}
-        <DiscrepancyShortageTable
-          discrepancies={discrepancies}
-          onLogDiscrepancy={() => setIsDiscrepancyModalOpen(true)}
-          onResolveDiscrepancy={async (d) => {
-            try {
-              await fetch('/api/staff/incidents', {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id: d.id, status: 'Resolved', notes: 'Reconciled by Facility Manager.' }),
-              });
-              setDiscrepancies((prev) =>
-                prev.map((item) =>
-                  item.id === d.id ? { ...item, status: 'Resolved' } : item
-                )
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            {[
+              {
+                title: 'Approvals Center',
+                meta: `${approvals.length} pending`,
+                href: '/manager/approvals',
+                icon: ClipboardCheck,
+                tone: 'bg-amber-50 text-amber-700',
+              },
+              {
+                title: 'Stock & Cut-offs',
+                meta: 'Inspect facility levels',
+                href: '/manager/stock',
+                icon: Layers,
+                tone: 'bg-teal-50 text-[#008a90]',
+              },
+              {
+                title: 'Batch & Expiry',
+                meta: `${expiringBatches.length} tracked lots`,
+                href: '/manager/expiry',
+                icon: Calendar,
+                tone: 'bg-rose-50 text-rose-700',
+              },
+              {
+                title: 'Kits & Deployability',
+                meta: `${kits.length} active kits`,
+                href: '/manager/kits',
+                icon: Boxes,
+                tone: 'bg-purple-50 text-purple-700',
+              },
+              {
+                title: 'Shipments & Pallets',
+                meta: 'Build & dispatch',
+                href: '/manager/shipments',
+                icon: Plane,
+                tone: 'bg-sky-50 text-sky-700',
+              },
+              {
+                title: 'Discrepancies',
+                meta: `${discrepancies.length} logged`,
+                href: '/manager/discrepancies',
+                icon: ShieldAlert,
+                tone: 'bg-orange-50 text-orange-700',
+              },
+              {
+                title: 'Staff Supervision',
+                meta: `${staffDuty.length} assigned`,
+                href: '/manager/staff',
+                icon: Users,
+                tone: 'bg-indigo-50 text-indigo-700',
+              },
+              {
+                title: 'Operational Reports',
+                meta: 'Submit to Admin',
+                href: '/manager/reports',
+                icon: BarChart3,
+                tone: 'bg-emerald-50 text-emerald-700',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="group flex items-center justify-between rounded-xl border border-slate-200/80 p-3 hover:border-[#008a90] hover:bg-slate-50/60 transition-all"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${item.tone}`}>
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="font-bold text-[#0a2540] group-hover:text-[#008a90] transition-colors">
+                        {item.title}
+                      </div>
+                      <div className="text-[11px] text-slate-500">{item.meta}</div>
+                    </div>
+                  </div>
+                  <ArrowRight className="h-3.5 w-3.5 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
+                </Link>
               );
-              showToast(`Discrepancy ${d.refNo} resolved with inventory adjustment.`);
-              fetchManagerData();
-            } catch {
-              showToast(`Failed to update discrepancy status.`);
-            }
-          }}
-        />
-
-        {/* Responsibility 10: Supervise inventory staff activities */}
-        <StaffSupervisionCard
-          staff={staffDuty}
-          onManageStaff={() => showToast('Opening shift roster management...')}
-        />
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Modals */}

@@ -126,6 +126,13 @@ export async function getItems(options: ItemFilterOptions = {}): Promise<Invento
         COALESCE(NULLIF(i.batch_number, ''), MAX(sb.batch_number), 'LOT-GENERAL') as batch_number,
         COALESCE(i.subkit, 'General') as subkit,
         COALESCE(i.module, 'Core') as module,
+        i.box_code,
+        i.tray,
+        COALESCE(i.dg, FALSE) as dg,
+        COALESCE(i.unit_cost, 0)::float as unit_cost,
+        COALESCE(i.required_qty, 0)::int as required_qty,
+        COALESCE(i.is_local_item, FALSE) as is_local_item,
+        i.d365_linked_code,
         i.description,
         i.reorder_level,
         i.batch_tracking,
@@ -165,7 +172,7 @@ export async function getItems(options: ItemFilterOptions = {}): Promise<Invento
       paramIdx++;
     }
 
-    query += ` GROUP BY i.id, i.code, i.name, i.category, i.unit, i.batch_number, i.subkit, i.module, i.description, i.reorder_level, i.batch_tracking, i.expiry_tracking, i.status, i.image_url
+    query += ` GROUP BY i.id, i.code, i.name, i.category, i.unit, i.batch_number, i.subkit, i.module, i.box_code, i.tray, i.dg, i.unit_cost, i.required_qty, i.is_local_item, i.d365_linked_code, i.description, i.reorder_level, i.batch_tracking, i.expiry_tracking, i.status, i.image_url
                ORDER BY i.created_at DESC, i.code ASC;`;
 
     const rows = await sql.query(query, params);
@@ -205,6 +212,13 @@ export async function getItems(options: ItemFilterOptions = {}): Promise<Invento
           batchNumber: r.batch_number || 'LOT-GENERAL',
           subkit: r.subkit || 'General',
           module: r.module || 'Core',
+          boxCode: r.box_code || undefined,
+          tray: r.tray || undefined,
+          dg: Boolean(r.dg),
+          unitCost: Number(r.unit_cost) || 0,
+          requiredQty: Number(r.required_qty) || 0,
+          isLocalItem: Boolean(r.is_local_item),
+          d365LinkedCode: r.d365_linked_code || undefined,
           stockQuantity: totalStock,
           status: computedStatus,
           expiryDate: formattedExpiry,
@@ -270,6 +284,13 @@ export async function getItemById(id: string) {
         COALESCE(NULLIF(i.batch_number, ''), MAX(sb.batch_number), 'LOT-GENERAL') as batch_number,
         COALESCE(i.subkit, 'General') as subkit,
         COALESCE(i.module, 'Core') as module,
+        i.box_code,
+        i.tray,
+        COALESCE(i.dg, FALSE) as dg,
+        COALESCE(i.unit_cost, 0)::float as unit_cost,
+        COALESCE(i.required_qty, 0)::int as required_qty,
+        COALESCE(i.is_local_item, FALSE) as is_local_item,
+        i.d365_linked_code,
         i.description,
         i.reorder_level,
         i.batch_tracking,
@@ -283,7 +304,7 @@ export async function getItemById(id: string) {
       FROM items i
       LEFT JOIN stock_balances sb ON i.id = sb.item_id
       WHERE (i.id = $1 OR i.code = $1) AND i.deleted_at IS NULL
-      GROUP BY i.id, i.code, i.name, i.category, i.unit, i.batch_number, i.subkit, i.module, i.description, i.reorder_level, i.batch_tracking, i.expiry_tracking, i.status, i.image_url;`,
+      GROUP BY i.id, i.code, i.name, i.category, i.unit, i.batch_number, i.subkit, i.module, i.box_code, i.tray, i.dg, i.unit_cost, i.required_qty, i.is_local_item, i.d365_linked_code, i.description, i.reorder_level, i.batch_tracking, i.expiry_tracking, i.status, i.image_url;`,
       [id]
     );
     if (rows && rows.length > 0) {
@@ -529,6 +550,13 @@ export async function getItemById(id: string) {
     batchNumber: itemObj.batch_number ?? itemObj.batchNumber ?? 'LOT-GENERAL',
     subkit: itemObj.subkit ?? 'General',
     module: itemObj.module ?? 'Core',
+    boxCode: itemObj.box_code ?? itemObj.boxCode ?? undefined,
+    tray: itemObj.tray ?? undefined,
+    dg: Boolean(itemObj.dg),
+    unitCost: Number(itemObj.unit_cost ?? itemObj.unitCost ?? 0),
+    requiredQty: Number(itemObj.required_qty ?? itemObj.requiredQty ?? 0),
+    isLocalItem: Boolean(itemObj.is_local_item ?? itemObj.isLocalItem),
+    d365LinkedCode: itemObj.d365_linked_code ?? itemObj.d365LinkedCode ?? undefined,
     status: computedStatus,
     reorderLevel: reorder,
     reorder_level: reorder,
@@ -817,6 +845,12 @@ export async function createItem(data: {
   batchNumber?: string;
   subkit?: string;
   module?: string;
+  boxCode?: string;
+  tray?: string;
+  dg?: boolean;
+  unitCost?: number;
+  requiredQty?: number;
+  isLocalItem?: boolean;
   stockQuantity?: number;
   reorderLevel?: number;
   description?: string;
@@ -827,13 +861,21 @@ export async function createItem(data: {
   reservedStock?: number;
 }): Promise<string> {
   const id = `item-${Date.now()}`;
-  const code = data.code?.trim() || `VST-${Math.floor(100 + Math.random() * 900)}`;
+  const rawCode = data.code?.trim();
+  const isNA = !rawCode || rawCode.toUpperCase() === 'NA';
+  const isLocalItem = Boolean(data.isLocalItem ?? isNA);
+  const code = isNA ? `LOC-${Date.now().toString().slice(-6)}` : rawCode;
   const name = data.name.trim();
   const category = (data.category as ItemCategory) || 'Medical Supplies';
   const unit = data.unit?.trim() || 'Box';
   const batchNumber = data.batchNumber?.trim() || data.initialBatch?.trim() || 'LOT-INIT-01';
   const subkit = data.subkit?.trim() || 'General';
   const moduleName = data.module?.trim() || 'Core';
+  const boxCode = data.boxCode?.trim() || null;
+  const tray = data.tray?.trim() || null;
+  const dg = Boolean(data.dg);
+  const unitCost = Math.max(0, Number(data.unitCost) || 0);
+  const requiredQty = Math.max(0, Number(data.requiredQty) || 0);
   const qty = Math.max(0, Number(data.stockQuantity) || 0);
   const reorder = Math.max(0, Number(data.reorderLevel ?? 100));
   const reservedStock = Math.max(0, Number(data.reservedStock) || 0);
@@ -852,6 +894,12 @@ export async function createItem(data: {
     batchNumber,
     subkit,
     module: moduleName,
+    boxCode: boxCode || undefined,
+    tray: tray || undefined,
+    dg,
+    unitCost,
+    requiredQty,
+    isLocalItem,
     stockQuantity: totalStock,
     status,
     expiryDate: expiryDateStr || '-',
@@ -871,8 +919,8 @@ export async function createItem(data: {
 
     // Insert into items table
     await sql.query(
-      `INSERT INTO items (id, code, name, category, unit, batch_number, subkit, module, description, reorder_level, status)
-       VALUES ($1, $2, $3, $4::item_category, $5, $6, $7, $8, $9, $10, $11::item_status)
+      `INSERT INTO items (id, code, name, category, unit, batch_number, subkit, module, box_code, tray, dg, unit_cost, required_qty, is_local_item, description, reorder_level, status)
+       VALUES ($1, $2, $3, $4::item_category, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::item_status)
        ON CONFLICT (code) DO UPDATE SET
          name = EXCLUDED.name,
          category = EXCLUDED.category,
@@ -880,11 +928,17 @@ export async function createItem(data: {
          batch_number = EXCLUDED.batch_number,
          subkit = EXCLUDED.subkit,
          module = EXCLUDED.module,
+         box_code = COALESCE(EXCLUDED.box_code, items.box_code),
+         tray = COALESCE(EXCLUDED.tray, items.tray),
+         dg = EXCLUDED.dg,
+         unit_cost = EXCLUDED.unit_cost,
+         required_qty = EXCLUDED.required_qty,
+         is_local_item = EXCLUDED.is_local_item,
          description = EXCLUDED.description,
          reorder_level = EXCLUDED.reorder_level,
          status = EXCLUDED.status,
          deleted_at = NULL;`,
-      [id, code, name, category, unit, batchNumber, subkit, moduleName, description, reorder, status]
+      [id, code, name, category, unit, batchNumber, subkit, moduleName, boxCode, tray, dg, unitCost, requiredQty, isLocalItem, description, reorder, status]
     );
 
     // Insert or update stock_balances
@@ -1177,22 +1231,157 @@ export async function softDeleteItem(id: string): Promise<void> {
   }
 }
 
+export interface ImportItemRowInput {
+  code?: string;
+  name: string;
+  category?: string;
+  unit?: string;
+  batchNumber?: string;
+  subkit?: string;
+  module?: string;
+  boxCode?: string;
+  tray?: string;
+  dg?: boolean | string;
+  unitCost?: number | string;
+  requiredQty?: number | string;
+  expiryDate?: string | number;
+  stockQuantity?: number | string;
+  reorderLevel?: number | string;
+  description?: string;
+}
+
+export interface DryRunImportResult {
+  dryRun: true;
+  totalRows: number;
+  toCreate: number;
+  toUpdate: number;
+  localItemCount: number;
+  rejectedCount: number;
+  rejectedRows: Array<{ rowNumber: number; name: string; reason: string }>;
+  previewRows: Array<{
+    rowNumber: number;
+    code: string;
+    name: string;
+    isLocalItem: boolean;
+    dg: boolean;
+    unitCost: number;
+    stockQuantity: number;
+    expiryDate: string | null;
+    action: 'create' | 'update';
+  }>;
+}
+
+function normalizeExcelExpiryDate(raw?: string | number): string | null {
+  if (raw === undefined || raw === null) return null;
+  const str = String(raw).trim();
+  if (!str || str.toUpperCase() === 'NA' || str === '-') return null;
+  // Excel serial date number (e.g. 46844)
+  if (/^\d{4,5}(\.\d+)?$/.test(str)) {
+    const serial = Number(str);
+    if (serial > 20000 && serial < 90000) {
+      const utcDays = Math.floor(serial - 25569);
+      const d = new Date(utcDays * 86400 * 1000);
+      if (!isNaN(d.getTime())) return d.toISOString().split('T')[0];
+    }
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) return parsed.toISOString().split('T')[0];
+  return null;
+}
+
+function normalizeKitAlias(subkitRaw?: string): string {
+  const s = (subkitRaw || '').trim();
+  if (!s) return 'General';
+  if (/rofi\s*rapid\s*610\s*kit\s*3/i.test(s)) return 'ROFI Rapid 610 Kit 5';
+  return s;
+}
+
+function parseDgFlag(raw?: boolean | string): boolean {
+  if (typeof raw === 'boolean') return raw;
+  const s = String(raw || '').trim().toLowerCase();
+  return s === 'yes' || s === 'true' || s === 'dg' || s === '1' || s === 'y';
+}
+
+/**
+ * Dry-run validation for D365 / Packing List Excel & CSV imports (Procedures A3, A4, A5).
+ */
+export async function dryRunImportItems(rows: ImportItemRowInput[]): Promise<DryRunImportResult> {
+  const existingCodes = new Set<string>();
+  try {
+    const codeRows = await sql.query(`SELECT code FROM items WHERE deleted_at IS NULL;`);
+    for (const r of codeRows || []) {
+      if (r.code) existingCodes.add(String(r.code).trim().toUpperCase());
+    }
+  } catch {}
+
+  let toCreate = 0;
+  let toUpdate = 0;
+  let localItemCount = 0;
+  const rejectedRows: Array<{ rowNumber: number; name: string; reason: string }> = [];
+  const previewRows: DryRunImportResult['previewRows'] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const rowNumber = i + 2; // 1-indexed + header row
+    const name = String(row.name || '').trim();
+    if (!name) {
+      rejectedRows.push({ rowNumber, name: '(Blank)', reason: 'Missing Product Name / Description' });
+      continue;
+    }
+
+    const rawQty = Number(row.stockQuantity ?? 0);
+    if (isNaN(rawQty) || rawQty < 0) {
+      rejectedRows.push({ rowNumber, name, reason: `Invalid negative or non-numeric quantity (${row.stockQuantity})` });
+      continue;
+    }
+
+    const rawCost = Number(row.unitCost ?? 0);
+    if (isNaN(rawCost) || rawCost < 0) {
+      rejectedRows.push({ rowNumber, name, reason: `Invalid negative unit cost (${row.unitCost})` });
+      continue;
+    }
+
+    const rawCode = String(row.code || '').trim();
+    const isNA = !rawCode || rawCode.toUpperCase() === 'NA';
+    const resolvedCode = isNA ? `LOC-${String(Date.now()).slice(-4)}${String(i).padStart(2, '0')}` : rawCode;
+    if (isNA) localItemCount++;
+
+    const exists = !isNA && existingCodes.has(resolvedCode.toUpperCase());
+    if (exists) toUpdate++;
+    else toCreate++;
+
+    if (previewRows.length < 25) {
+      previewRows.push({
+        rowNumber,
+        code: resolvedCode,
+        name,
+        isLocalItem: isNA,
+        dg: parseDgFlag(row.dg),
+        unitCost: rawCost,
+        stockQuantity: Math.floor(rawQty),
+        expiryDate: normalizeExcelExpiryDate(row.expiryDate),
+        action: exists ? 'update' : 'create',
+      });
+    }
+  }
+
+  return {
+    dryRun: true,
+    totalRows: rows.length,
+    toCreate,
+    toUpdate,
+    localItemCount,
+    rejectedCount: rejectedRows.length,
+    rejectedRows,
+    previewRows,
+  };
+}
+
 /**
  * Bulk import items from parsed Excel or CSV row objects into the database.
  */
 export async function bulkImportItems(
-  rows: Array<{
-    code?: string;
-    name: string;
-    category?: string;
-    unit?: string;
-    batchNumber?: string;
-    subkit?: string;
-    module?: string;
-    stockQuantity?: number | string;
-    reorderLevel?: number | string;
-    description?: string;
-  }>,
+  rows: ImportItemRowInput[],
   targetWarehouseId?: string
 ) {
   let importedCount = 0;
@@ -1206,7 +1395,10 @@ export async function bulkImportItems(
     if (!row.name || !row.name.trim()) continue;
 
     try {
-      const code = row.code?.trim() || `VST-${Math.floor(100 + Math.random() * 900)}`;
+      const rawCode = row.code?.trim();
+      const isNA = !rawCode || rawCode.toUpperCase() === 'NA';
+      const isLocalItem = isNA;
+      const code = isNA ? `LOC-${Date.now().toString().slice(-4)}${String(i).padStart(2, '0')}` : rawCode;
       const name = row.name.trim();
       let category: ItemCategory = 'Medical Supplies';
       const validCategories: ItemCategory[] = ['Medical Supplies', 'Pharmaceuticals', 'Equipment', 'Hygiene', 'Consumables'];
@@ -1216,16 +1408,22 @@ export async function bulkImportItems(
 
       const unit = row.unit?.trim() || 'Box';
       const batchNumber = row.batchNumber?.trim() || 'LOT-EXCEL-IMPORT';
-      const subkit = row.subkit?.trim() || 'General';
+      const subkit = normalizeKitAlias(row.subkit);
       const moduleName = row.module?.trim() || 'Core';
+      const boxCode = row.boxCode?.trim() || null;
+      const tray = row.tray?.trim() || null;
+      const dg = parseDgFlag(row.dg);
+      const unitCost = Math.max(0, Number(row.unitCost) || 0);
+      const requiredQty = Math.max(0, parseInt(String(row.requiredQty || 0), 10) || 0);
+      const parsedExpiry = normalizeExcelExpiryDate(row.expiryDate);
       const reorderLevel = parseInt(String(row.reorderLevel || 100), 10) || 100;
       const stockQty = Math.max(0, parseInt(String(row.stockQuantity || 0), 10) || 0);
       const itemId = `item-imp-${Date.now()}-${i}`;
       const status: ItemStatus = stockQty === 0 ? 'Out of Stock' : stockQty <= reorderLevel ? 'Low Stock' : 'Active';
 
       const insertRes = await sql.query(
-        `INSERT INTO items (id, code, name, category, unit, batch_number, subkit, module, description, reorder_level, status)
-         VALUES ($1, $2, $3, $4::item_category, $5, $6, $7, $8, $9, $10, $11::item_status)
+        `INSERT INTO items (id, code, name, category, unit, batch_number, subkit, module, box_code, tray, dg, unit_cost, required_qty, is_local_item, description, reorder_level, status)
+         VALUES ($1, $2, $3, $4::item_category, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17::item_status)
          ON CONFLICT (code) DO UPDATE SET 
            name = EXCLUDED.name, 
            category = EXCLUDED.category,
@@ -1233,34 +1431,40 @@ export async function bulkImportItems(
            batch_number = EXCLUDED.batch_number,
            subkit = EXCLUDED.subkit,
            module = EXCLUDED.module,
+           box_code = COALESCE(EXCLUDED.box_code, items.box_code),
+           tray = COALESCE(EXCLUDED.tray, items.tray),
+           dg = EXCLUDED.dg,
+           unit_cost = EXCLUDED.unit_cost,
+           required_qty = EXCLUDED.required_qty,
+           is_local_item = EXCLUDED.is_local_item,
            description = EXCLUDED.description,
            reorder_level = EXCLUDED.reorder_level,
            status = EXCLUDED.status,
            deleted_at = NULL
          RETURNING id;`,
-        [itemId, code, name, category, unit, batchNumber, subkit, moduleName, row.description || `${name} (${unit}).`, reorderLevel, status]
+        [itemId, code, name, category, unit, batchNumber, subkit, moduleName, boxCode, tray, dg, unitCost, requiredQty, isLocalItem, row.description || `${name} (${unit}).`, reorderLevel, status]
       );
 
       const resolvedItemId = (insertRes && insertRes[0]?.id) || itemId;
 
       // Record stock balance
       const existingBal = await sql.query(
-        `SELECT id FROM stock_balances WHERE warehouse_id = $1 AND item_id = $2 LIMIT 1;`,
-        [validWarehouseId, resolvedItemId]
+        `SELECT id FROM stock_balances WHERE warehouse_id = $1 AND item_id = $2 AND batch_number = $3 LIMIT 1;`,
+        [validWarehouseId, resolvedItemId, batchNumber]
       );
 
       if (existingBal && existingBal.length > 0) {
         await sql.query(
           `UPDATE stock_balances 
-           SET quantity_on_hand = quantity_on_hand + $1, batch_number = COALESCE(NULLIF($2, ''), batch_number), updated_at = NOW() 
+           SET quantity_on_hand = quantity_on_hand + $1, expiry_date = COALESCE($2, expiry_date), updated_at = NOW() 
            WHERE id = $3;`,
-          [stockQty, batchNumber, existingBal[0].id]
+          [stockQty, parsedExpiry, existingBal[0].id]
         );
       } else {
         await sql.query(
-          `INSERT INTO stock_balances (id, warehouse_id, item_id, batch_number, quantity_on_hand, quantity_reserved)
-           VALUES ($1, $2, $3, $4, $5, 0);`,
-          [`bal-imp-${Date.now()}-${i}`, validWarehouseId, resolvedItemId, batchNumber, stockQty]
+          `INSERT INTO stock_balances (id, warehouse_id, item_id, batch_number, expiry_date, quantity_on_hand, quantity_reserved)
+           VALUES ($1, $2, $3, $4, $5, $6, 0);`,
+          [`bal-imp-${Date.now()}-${i}`, validWarehouseId, resolvedItemId, batchNumber, parsedExpiry, stockQty]
         );
       }
 
@@ -1430,4 +1634,74 @@ export async function bulkAllocateItemsToWarehouse(payload: {
   }
 
   return { allocatedCount, warehouseName };
+}
+
+/**
+ * Procedure A5: Link a temporary LOC- local item to an official D365 item number,
+ * migrating stock_balances & stock_movements if the D365 SKU already exists.
+ */
+export async function linkLocalItemToD365(localItemId: string, d365CodeRaw: string): Promise<{
+  linkedCode: string;
+  mergedIntoExisting: boolean;
+}> {
+  const d365Code = d365CodeRaw.trim().toUpperCase();
+  if (!d365Code || d365Code === 'NA' || d365Code.startsWith('LOC-')) {
+    throw new Error('Please provide a valid official D365 item number (not NA or LOC-).');
+  }
+
+  const localRows = await sql.query(
+    `SELECT id, code, name FROM items WHERE (id = $1 OR code = $1) AND deleted_at IS NULL LIMIT 1;`,
+    [localItemId]
+  );
+  if (!localRows || localRows.length === 0) {
+    throw new Error('Local item not found.');
+  }
+  const localItem = localRows[0];
+
+  const existingD365 = await sql.query(
+    `SELECT id, code FROM items WHERE UPPER(code) = $1 AND id <> $2 AND deleted_at IS NULL LIMIT 1;`,
+    [d365Code, localItem.id]
+  );
+
+  if (existingD365 && existingD365.length > 0) {
+    const targetId = existingD365[0].id;
+    // Move movements and balances from temporary LOC- item to official D365 item
+    await sql.query(`UPDATE stock_movements SET item_id = $1 WHERE item_id = $2;`, [targetId, localItem.id]);
+    await sql.query(
+      `UPDATE stock_balances sb_old
+       SET item_id = $1
+       WHERE sb_old.item_id = $2
+         AND NOT EXISTS (
+           SELECT 1 FROM stock_balances sb_new
+           WHERE sb_new.warehouse_id = sb_old.warehouse_id
+             AND sb_new.item_id = $1
+             AND COALESCE(sb_new.bin_id, '') = COALESCE(sb_old.bin_id, '')
+             AND sb_new.batch_number = sb_old.batch_number
+         );`,
+      [targetId, localItem.id]
+    );
+    await sql.query(
+      `UPDATE items SET deleted_at = NOW(), status = 'Inactive'::item_status, d365_linked_code = $2 WHERE id = $1;`,
+      [localItem.id, d365Code]
+    );
+    await sql.query(
+      `UPDATE local_item_requests SET d365_item_id = $1, status = 'Linked', updated_at = NOW() WHERE temp_code = $2;`,
+      [targetId, localItem.code]
+    ).catch(() => {});
+
+    return { linkedCode: d365Code, mergedIntoExisting: true };
+  }
+
+  await sql.query(
+    `UPDATE items
+     SET code = $2, is_local_item = FALSE, d365_linked_code = $2, updated_at = NOW()
+     WHERE id = $1;`,
+    [localItem.id, d365Code]
+  );
+  await sql.query(
+    `UPDATE local_item_requests SET d365_item_id = $1, status = 'Linked', updated_at = NOW() WHERE temp_code = $2;`,
+    [localItem.id, localItem.code]
+  ).catch(() => {});
+
+  return { linkedCode: d365Code, mergedIntoExisting: false };
 }

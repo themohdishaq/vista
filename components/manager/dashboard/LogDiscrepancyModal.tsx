@@ -1,13 +1,11 @@
 // filepath: components/manager/dashboard/LogDiscrepancyModal.tsx
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   ShieldAlert,
   CheckCircle2,
-  Building2,
-  Package,
 } from 'lucide-react';
 import { DiscrepancyRecord } from '@/types/manager';
 
@@ -15,33 +13,47 @@ interface LogDiscrepancyModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddDiscrepancy: (record: DiscrepancyRecord) => void;
+  items?: Array<{ id: string; code: string; name: string; unit: string }>;
+  assignedWarehouseName?: string;
+  managerName?: string;
 }
 
 export function LogDiscrepancyModal({
   isOpen,
   onClose,
   onAddDiscrepancy,
+  items = [],
+  assignedWarehouseName = 'Assigned Warehouse',
+  managerName = 'Warehouse Manager',
 }: LogDiscrepancyModalProps) {
   const [refNo, setRefNo] = useState(
-    `DSC-2025-0${Math.floor(13 + Math.random() * 50)}`
+    `DSC-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`
   );
   const [issueType, setIssueType] = useState<DiscrepancyRecord['issueType']>('Shortage');
-  const [selectedItemCode, setSelectedItemCode] = useState('VST-001');
-  const [expectedQty, setExpectedQty] = useState(500);
-  const [actualQty, setActualQty] = useState(480);
-  const [warehouse, setWarehouse] = useState('Main Warehouse');
+  const [selectedItemCode, setSelectedItemCode] = useState('');
+  const [expectedQty, setExpectedQty] = useState(100);
+  const [actualQty, setActualQty] = useState(95);
+  const [warehouse, setWarehouse] = useState(assignedWarehouseName);
   const [location, setLocation] = useState('Zone A - Shelf 02');
   const [notes, setNotes] = useState('');
 
-  if (!isOpen) return null;
+  const itemOptions = items.length > 0
+    ? items.map((i) => ({ code: i.code, name: i.name, unit: i.unit || 'Unit' }))
+    : [
+        { code: 'VST-001', name: 'Surgical Mask 3-Ply', unit: 'Box' },
+        { code: 'VST-002', name: 'Nitrile Gloves', unit: 'Box' },
+      ];
 
-  const itemOptions = [
-    { code: 'VST-001', name: 'Surgical Mask 3-Ply', unit: 'Box' },
-    { code: 'VST-002', name: 'Nitrile Gloves', unit: 'Box' },
-    { code: 'VST-003', name: 'IV Fluid 500ml', unit: 'Pack' },
-    { code: 'VST-004', name: 'Syringe 5ml Sterile', unit: 'Box' },
-    { code: 'VST-009', name: 'Hand Sanitizer 500ml', unit: 'Bottle' },
-  ];
+  useEffect(() => {
+    if (isOpen) {
+      setWarehouse(assignedWarehouseName);
+      if (!selectedItemCode && itemOptions.length > 0) {
+        setSelectedItemCode(itemOptions[0].code);
+      }
+    }
+  }, [isOpen, assignedWarehouseName, items.length]);
+
+  if (!isOpen) return null;
 
   const selectedItem =
     itemOptions.find((i) => i.code === selectedItemCode) || itemOptions[0];
@@ -67,9 +79,9 @@ export function LogDiscrepancyModal({
       actualQty,
       variance,
       unit: selectedItem.unit,
-      warehouse,
+      warehouse: assignedWarehouseName || warehouse,
       location,
-      reportedBy: 'Sarah Johnson (Manager)',
+      reportedBy: `${managerName} (Manager)`,
       date: formattedDate,
       status: issueType === 'Damaged' ? 'Quarantined' : 'Investigating',
       resolutionNotes: notes || `Logged by inventory manager during shift inspection.`,
@@ -184,17 +196,14 @@ export function LogDiscrepancyModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block font-medium text-slate-700 mb-1">
-                Warehouse
+                Assigned Warehouse
               </label>
-              <select
+              <input
+                type="text"
+                readOnly
                 value={warehouse}
-                onChange={(e) => setWarehouse(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-slate-700 focus:outline-hidden focus:border-[#008a90]"
-              >
-                <option value="Main Warehouse">Main Warehouse</option>
-                <option value="West Warehouse">West Warehouse</option>
-                <option value="East Warehouse">East Warehouse</option>
-              </select>
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 text-slate-700 font-semibold focus:outline-hidden"
+              />
             </div>
             <div>
               <label className="block font-medium text-slate-700 mb-1">

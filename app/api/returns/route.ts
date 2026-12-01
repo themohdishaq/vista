@@ -1,6 +1,7 @@
 // filepath: app/api/returns/route.ts
 import { NextResponse } from 'next/server';
 import { getCurrentSession } from '@/lib/auth';
+import { getAuthScope } from '@/lib/auth-scope';
 import {
   getReturns,
   createReturn,
@@ -13,13 +14,19 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   try {
-    const session = await getCurrentSession();
-    if (!session) {
+    const scope = await getAuthScope();
+    if (!scope.authenticated) {
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
+    }
+    if (!scope.isAdmin && scope.isUnassigned) {
+      return NextResponse.json({ success: true, data: [], unassigned: true });
     }
 
     const { searchParams } = new URL(request.url);
-    const warehouse = searchParams.get('warehouse') || undefined;
+    const requestedWarehouse = searchParams.get('warehouse') || undefined;
+    const warehouse = !scope.isAdmin
+      ? scope.warehouseName || requestedWarehouse
+      : requestedWarehouse;
     const type = searchParams.get('type') || undefined;
     const status = searchParams.get('status') || undefined;
     const search = searchParams.get('search') || undefined;
@@ -33,15 +40,28 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getCurrentSession();
-    if (!session) {
+    const scope = await getAuthScope();
+    if (!scope.authenticated) {
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
     }
+    if (!scope.isAdmin && scope.isUnassigned) {
+      return NextResponse.json(
+        { success: false, message: 'No warehouse assigned to your account.' },
+        { status: 403 }
+      );
+    }
 
+    const session = await getCurrentSession();
     const body = await request.json();
-    const result = await createReturn(body, {
-      id: session.user.id,
-      name: session.user.name,
+    const payload = {
+      ...body,
+      warehouseId: !scope.isAdmin && scope.warehouseId ? scope.warehouseId : body.warehouseId,
+      warehouseName: !scope.isAdmin && scope.warehouseName ? scope.warehouseName : body.warehouseName,
+    };
+
+    const result = await createReturn(payload, {
+      id: session?.user?.id || scope.user?.id || 'manager',
+      name: session?.user?.name || scope.user?.name || 'Warehouse Manager',
     });
 
     return NextResponse.json(

@@ -78,7 +78,11 @@ export async function receiveStock(data: {
   supplier?: string;
   notes?: string;
 }, user: { id: string; name?: string }) {
-  const qty = Math.abs(data.quantity);
+  // Golden Rule: Never use negative or zero quantities
+  if (!Number.isFinite(Number(data.quantity)) || Number(data.quantity) <= 0) {
+    throw new Error('Quantity must be a positive number (> 0).');
+  }
+  const qty = Number(data.quantity);
   const batch = data.batchNumber || 'LOT-GENERAL';
 
   // Resolve item ID if a SKU code was provided
@@ -175,26 +179,69 @@ export async function issueStock(data: {
   batchNumber?: string;
   requisitionRef?: string;
   destinationWard?: string;
+  isConsumption?: boolean;
+  bypassDgApproval?: boolean;
   notes?: string;
 }, user: { id: string }) {
-  const qty = Math.abs(data.quantity);
+  // Golden Rule: Never use negative or zero quantities
+  if (!Number.isFinite(Number(data.quantity)) || Number(data.quantity) <= 0) {
+    throw new Error('Quantity must be a positive number (> 0).');
+  }
+  const qty = Number(data.quantity);
   const batch = data.batchNumber || 'LOT-GENERAL';
 
   let resolvedItemId = data.itemId;
+  let isDgItem = false;
+  let itemName = data.itemId;
   const itemMatch = await sql.query(
-    `SELECT id FROM items WHERE id = $1 OR code = $1 OR LOWER(code) = LOWER($1) LIMIT 1;`,
+    `SELECT id, name, COALESCE(dg, FALSE) as dg FROM items WHERE id = $1 OR code = $1 OR LOWER(code) = LOWER($1) LIMIT 1;`,
     [data.itemId]
   );
   if (itemMatch.length > 0) {
     resolvedItemId = itemMatch[0].id;
+    isDgItem = Boolean(itemMatch[0].dg);
+    itemName = itemMatch[0].name || data.itemId;
   }
 
-  // Find balance with row-level check
+  // Procedure S2 & Section 8: DG item check-outs require Manager approval before stock leaves shelf
+  if (isDgItem && !data.bypassDgApproval && !data.isConsumption) {
+    const reqId = `req-dg-${Date.now()}`;
+    const reqNum = `DG-REQ-${Date.now().toString().slice(-6)}`;
+    await sql.query(
+      `INSERT INTO stock_requests (
+        id, request_number, warehouse_id, requested_by_id, department, priority, status, purpose, created_at
+      ) VALUES ($1, $2, $3, $4, $5, 'Urgent'::request_priority, 'Pending'::request_status, $6, NOW());`,
+      [
+        reqId,
+        reqNum,
+        data.warehouseId,
+        user.id,
+        data.destinationWard || 'DG Dispatch',
+        `DG Approval Required: Check-out ${qty} of ${itemName} (Batch ${batch}). ${data.notes || ''}`.trim(),
+      ]
+    ).catch(() => {});
+
+    await sql.query(
+      `INSERT INTO stock_request_items (id, request_id, item_id, quantity_requested)
+       VALUES ($1, $2, $3, $4);`,
+      [`sri-dg-${Date.now()}`, reqId, resolvedItemId, qty]
+    ).catch(() => {});
+
+    return {
+      pendingApproval: true,
+      requestNumber: reqNum,
+      movementNumber: reqNum,
+      newBalance: null,
+      message: `DG item check-out (${reqNum}) submitted for Manager approval.`,
+    };
+  }
+
+  // FEFO (First Expiring, First Out): pick earliest-expiring batch first when batch is not explicitly specified
   const rows = await sql.query(
-    `SELECT id, quantity_on_hand, quantity_reserved 
+    `SELECT id, quantity_on_hand, quantity_reserved, batch_number, expiry_date
      FROM stock_balances 
-     WHERE warehouse_id = $1 AND item_id = $2 AND (batch_number = $3 OR $3 = 'LOT-GENERAL')
-     ORDER BY quantity_on_hand DESC
+     WHERE warehouse_id = $1 AND item_id = $2 AND quantity_on_hand > 0 AND (batch_number = $3 OR $3 = 'LOT-GENERAL')
+     ORDER BY expiry_date ASC NULLS LAST, quantity_on_hand DESC
      LIMIT 1;`,
     [data.warehouseId, resolvedItemId, batch]
   );
@@ -215,25 +262,28 @@ export async function issueStock(data: {
     [qty, rows[0].id]
   );
 
-  // Insert movement audit
+  // Insert movement audit (Procedure S5: Final Consumption vs Issue)
+  const isConsume = Boolean(data.isConsumption) || (data.destinationWard || '').toLowerCase() === 'final consumption';
+  const movType = isConsume ? 'CONSUMPTION' : 'ISSUE';
   const movementNumber = `MOV-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
   await sql.query(
     `INSERT INTO stock_movements (
       id, movement_number, warehouse_id, item_id, type,
       quantity, previous_balance, new_balance, batch_number, reference_id, performed_by_id, notes
-    ) VALUES ($1, $2, $3, $4, 'ISSUE'::movement_type, $5, $6, $7, $8, $9, $10, $11);`,
+    ) VALUES ($1, $2, $3, $4, $5::movement_type, $6, $7, $8, $9, $10, $11, $12);`,
     [
       `mov-${Date.now()}`,
       movementNumber,
       data.warehouseId,
       resolvedItemId,
+      movType,
       -qty,
       prevBalance,
       newBalance,
-      batch,
-      data.requisitionRef || 'SR-DIRECT',
+      rows[0].batch_number || batch,
+      data.requisitionRef || (isConsume ? 'FINAL-CONSUMPTION' : 'SR-DIRECT'),
       user.id,
-      data.notes || `Issued to: ${data.destinationWard || 'Field Dispensing'}`
+      data.notes || (isConsume ? `Consumed to Final Consumption (${data.destinationWard || 'Ward'})` : `Issued to: ${data.destinationWard || 'Field Dispensing'}`)
     ]
   );
 
@@ -246,13 +296,17 @@ export async function issueStock(data: {
 export async function adjustStock(data: {
   warehouseId: string;
   itemId: string;
-  quantity: number; // Positive to increase, negative to decrease
+  quantity: number; // Always positive; type ('Increase' | 'Decrease') decides direction
   type: 'Increase' | 'Decrease';
   reason: string;
   notes?: string;
   referenceNumber?: string;
 }, user: { id: string }) {
-  const delta = data.type === 'Increase' ? Math.abs(data.quantity) : -Math.abs(data.quantity);
+  // Golden Rule: Never use negative or zero quantities
+  if (!Number.isFinite(Number(data.quantity)) || Number(data.quantity) <= 0) {
+    throw new Error('Quantity must be a positive number (> 0).');
+  }
+  const delta = data.type === 'Increase' ? Number(data.quantity) : -Number(data.quantity);
   const movType = data.type === 'Increase' ? 'ADJUSTMENT_ADD' : 'ADJUSTMENT_SUB';
 
   let resolvedItemId = data.itemId;

@@ -2,7 +2,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Zap, ChevronDown } from 'lucide-react';
+import { Zap } from 'lucide-react';
 import {
   BarChart,
   Bar,
@@ -19,7 +19,6 @@ import {
  */
 
 export function PackingStatisticsChart() {
-  const [period, setPeriod] = useState('Last 30 Days');
   const [data, setData] = useState<Array<{ date: string; packed: number; pending: number }>>([]);
 
   useEffect(() => {
@@ -62,19 +61,6 @@ export function PackingStatisticsChart() {
               <span className="h-2.5 w-2.5 rounded-full bg-[#f59e0b]" />
               <span className="text-slate-600">Pending</span>
             </div>
-          </div>
-
-          <div className="relative">
-            <select
-              value={period}
-              onChange={(e) => setPeriod(e.target.value)}
-              className="appearance-none rounded-lg border border-slate-200 bg-white py-1 pl-2.5 pr-7 text-xs font-semibold text-slate-700 shadow-2xs focus:border-[#008a90] focus:outline-none cursor-pointer"
-            >
-              <option value="Last 30 Days">Last 30 Days</option>
-              <option value="Last 7 Days">Last 7 Days</option>
-              <option value="This Quarter">This Quarter</option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-2 h-3.5 w-3.5 text-slate-400" />
           </div>
         </div>
       </div>

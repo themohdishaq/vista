@@ -53,7 +53,7 @@ const INITIAL_AUDIT_LOGS: AuditLogEntry[] = [
   {
     id: 'log-003',
     timestamp: 'Nov 19, 2026 11:15 AM',
-    actor: 'John Smith',
+    actor: 'Admin',
     role: 'Super Admin',
     action: 'USER_APPROVED',
     target: 'Mike Chen (usr-stf-001)',
@@ -234,19 +234,18 @@ export default function AuditLogsPage() {
                   </td>
                   <td className="py-3 px-4">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                        log.action === 'RECEIPT'
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${log.action === 'RECEIPT'
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                           : log.action === 'ISSUE'
-                          ? 'bg-blue-50 text-blue-700 border-blue-200'
-                          : log.action === 'TRANSFER'
-                          ? 'bg-purple-50 text-purple-700 border-purple-200'
-                          : log.action === 'USER_APPROVED'
-                          ? 'bg-teal-50 text-teal-700 border-teal-200'
-                          : log.action === 'KIT_PACK'
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-slate-100 text-slate-700 border-slate-200'
-                      }`}
+                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : log.action === 'TRANSFER'
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : log.action === 'USER_APPROVED'
+                                ? 'bg-teal-50 text-teal-700 border-teal-200'
+                                : log.action === 'KIT_PACK'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
                     >
                       {log.action}
                     </span>

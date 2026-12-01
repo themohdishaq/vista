@@ -78,11 +78,24 @@ export async function reportIncident(data: {
   const id = `inc-${Date.now()}`;
   const ticketNumber = `INC-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
 
+  let resolvedItemId = data.itemId;
+  try {
+    const itemLookup = await sql.query(
+      `SELECT id FROM items WHERE id = $1 OR code = $1 LIMIT 1;`,
+      [data.itemId]
+    );
+    if (itemLookup && itemLookup.length > 0) {
+      resolvedItemId = itemLookup[0].id;
+    }
+  } catch {
+    // Keep original itemId if lookup fails
+  }
+
   try {
     await sql.query(
-      `INSERT INTO operational_incidents (id, ticket_number, warehouse_id, type, item_id, batch_number, quantity, description, reported_by_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`,
-      [id, ticketNumber, data.warehouseId, data.type, data.itemId, data.batchNumber || null, data.quantity, data.description, user.id]
+      `INSERT INTO operational_incidents (id, ticket_number, warehouse_id, type, item_id, batch_number, quantity, description, reported_by_id, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Under Investigation');`,
+      [id, ticketNumber, data.warehouseId, data.type, resolvedItemId, data.batchNumber || null, data.quantity, data.description, user.id]
     );
   } catch {
     // Runtime store fallback
@@ -115,12 +128,14 @@ export async function updateIncidentStatus(
   notes?: string,
   user?: { id: string; name?: string }
 ) {
+  const noteText = notes ? `${notes}${user?.name ? ` (by ${user.name})` : ''}` : null;
   try {
     await sql.query(
       `UPDATE operational_incidents 
-       SET status = $1, description = COALESCE($2, description), updated_at = NOW() 
+       SET status = $1,
+           description = CASE WHEN $2::text IS NOT NULL AND $2::text <> '' THEN description || ' | Resolution: ' || $2::text ELSE description END
        WHERE id = $3 OR ticket_number = $3;`,
-      [status, notes || null, id]
+      [status, noteText, id]
     );
   } catch {
     // Runtime store fallback
@@ -128,7 +143,7 @@ export async function updateIncidentStatus(
     const match = list.find((i) => i.id === id || i.ticket_number === id);
     if (match) {
       match.status = status;
-      if (notes) match.resolution_notes = notes;
+      if (noteText) match.resolution_notes = noteText;
     }
   }
 

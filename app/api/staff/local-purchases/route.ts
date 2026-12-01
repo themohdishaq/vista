@@ -78,12 +78,35 @@ export async function PATCH(request: Request) {
     if (!scope.authenticated || !scope.user) {
       return NextResponse.json({ success: false, message: 'Unauthorized' }, { status: 401 });
     }
+    if (!scope.isAdmin && scope.user.role !== 'manager') {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: Only Warehouse Manager or Admin can authorize local purchases.' },
+        { status: 403 }
+      );
+    }
+    if (!scope.isAdmin && scope.isUnassigned) {
+      return NextResponse.json(
+        { success: false, message: 'Forbidden: No warehouse facility assigned.' },
+        { status: 403 }
+      );
+    }
 
     const body = await request.json();
-    const { id, status, approverName } = body;
+    const { id, status } = body;
 
     if (!id || !status) {
       return NextResponse.json({ success: false, message: 'Missing purchase ID or status' }, { status: 400 });
+    }
+
+    if (!scope.isAdmin && scope.warehouseId) {
+      const existing = await getLocalPurchases(scope.warehouseId);
+      const belongs = existing.some((p) => p.id === id || p.invoice_number === id);
+      if (!belongs) {
+        return NextResponse.json(
+          { success: false, message: 'Forbidden: Local purchase belongs to another warehouse.' },
+          { status: 403 }
+        );
+      }
     }
 
     const result = await updateLocalPurchaseStatus(id, status, { id: scope.user.id });
