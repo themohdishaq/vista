@@ -62,7 +62,7 @@ export default function LoginPage() {
           if (stored) {
             localUsers = JSON.parse(stored);
           }
-        } catch {}
+        } catch { }
       }
 
       const res = await fetch('/api/auth/login', {
@@ -80,7 +80,7 @@ export default function LoginPage() {
       if (!res.ok || !data.success) {
         setError(
           data.message ||
-            'Authentication failed. Please verify your credentials or contact the Administrator.'
+          'Authentication failed. Please verify your credentials or contact the Administrator.'
         );
         setIsLoading(false);
         return;
@@ -93,8 +93,8 @@ export default function LoginPage() {
         (userRole === 'admin'
           ? '/admin'
           : userRole === 'manager'
-          ? '/manager'
-          : '/staff');
+            ? '/manager'
+            : '/staff');
 
       setAuthenticatedUser({
         name: data.user?.name || 'Authorized User',
@@ -102,8 +102,8 @@ export default function LoginPage() {
           userRole === 'admin'
             ? 'Administrator'
             : userRole === 'manager'
-            ? 'Inventory Manager'
-            : 'Warehouse Staff',
+              ? 'Inventory Manager'
+              : 'Warehouse Staff',
         warehouseName: data.user?.warehouseName,
         redirectTo: targetRoute,
       });
@@ -127,63 +127,6 @@ export default function LoginPage() {
 
         {/* Brand Header */}
         <div className="text-center space-y-2">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2.5 transition-transform hover:scale-105"
-            aria-label="Field Inventory Management Home"
-          >
-            {/* Isometric 3D Teal Cube Logo */}
-            <div className="flex h-12 w-12 items-center justify-center">
-              <svg
-                className="h-12 w-12"
-                viewBox="0 0 40 40"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path
-                  d="M20 4L35 12.5V27.5L20 36L5 27.5V12.5L20 4Z"
-                  stroke="#008a90"
-                  strokeWidth="3.2"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M20 20L35 12.5"
-                  stroke="#008a90"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M20 20L5 12.5"
-                  stroke="#008a90"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M20 20V36"
-                  stroke="#008a90"
-                  strokeWidth="3.2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M12 16.5L20 21L28 16.5"
-                  stroke="#00c4b4"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                />
-                <path
-                  d="M20 21V29"
-                  stroke="#00c4b4"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </div>
-            <div className="text-left">
-              <span className="font-sans text-xl sm:text-2xl font-black tracking-tight text-[#0a2540] block leading-tight">
-                Field Inventory Management
-              </span>
-            </div>
-          </Link>
 
           <h1 className="text-2xl font-extrabold tracking-tight text-[#0a2540]">
             Sign in to your account
@@ -346,27 +289,8 @@ export default function LoginPage() {
             </div>
           </form>
 
-          {/* Single Sign-On Divider */}
-          <div className="relative my-6">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-slate-200" />
-            </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="bg-white px-3 text-slate-400 font-medium">
-                Enterprise SSO / Identity Federation
-              </span>
-            </div>
-          </div>
 
-          {/* Organization SSO Button */}
-          <button
-            type="button"
-            onClick={() => alert('Microsoft Entra ID enterprise single sign-on is active for organizational field accounts.')}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer"
-          >
-            <Building2 className="h-4 w-4 text-slate-500" />
-            <span>Microsoft Entra ID / Enterprise SSO</span>
-          </button>
+
         </div>
 
         {/* Security & Support Footer */}
